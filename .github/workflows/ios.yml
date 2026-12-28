@@ -6,6 +6,10 @@ on:
     branches: [ios]
   workflow_dispatch:
 
+concurrency:
+  group: ios
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
