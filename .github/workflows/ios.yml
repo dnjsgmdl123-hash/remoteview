@@ -25,7 +25,7 @@ jobs:
 
   ipa:
     needs: bridge
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 120
     steps:
       - run: brew install nasm yasm && mkdir -p /tmp/vcpkg-bin && xcodebuild -version
