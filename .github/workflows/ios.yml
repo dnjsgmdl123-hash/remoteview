@@ -1,0 +1,80 @@
+# RemoteView 아이폰 앱. 서명하지 않은 ipa 를 만들고, 설치할 때 각자 서명한다.
+name: RemoteView iOS
+
+on:
+  push:
+    branches: [ios]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RUST_VERSION: "1.75"
+  FLUTTER_VERSION: "3.24.5"
+  VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+  VCPKG_BINARY_SOURCES: "clear;files,/tmp/vcpkg-bin,readwrite"
+
+jobs:
+  bridge:
+    uses: ./.github/workflows/bridge.yml
+
+  ipa:
+    needs: bridge
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - run: brew install nasm yasm && mkdir -p /tmp/vcpkg-bin && xcodebuild -version
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/cache@6f8efc29b200d32929f49075959781ed54ec270c # v3
+        with:
+          path: /tmp/vcpkg-bin
+          key: vcpkg-ios-${{ env.VCPKG_COMMIT_ID }}
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: "stable"
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+      - name: Patch flutter
+        run: |
+          cd $(dirname $(dirname $(which flutter)))
+          git apply ${{ github.workspace }}/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff
+      - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: true
+      - name: Install vcpkg dependencies
+        run: |
+          $VCPKG_ROOT/vcpkg install --triplet arm64-ios --x-install-root="$VCPKG_ROOT/installed" || {
+            find "$VCPKG_ROOT/buildtrees" -name "*err.log" -size +0 -exec tail -n 40 {} +
+            exit 1
+          }
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: aarch64-apple-ios
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bridge-artifact
+          path: ./
+      - name: Build engine
+        run: cargo build --locked --features flutter,hwcodec --release --target aarch64-apple-ios --lib
+      - name: Build app
+        working-directory: flutter
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter build ios --release --no-codesign
+      - name: Package ipa
+        run: |
+          mkdir Payload
+          cp -R flutter/build/ios/iphoneos/Runner.app Payload/
+          plutil -p Payload/Runner.app/Info.plist | grep -E 'CFBundleIdentifier|DisplayName|MinimumOS|UsageDescription'
+          zip -qry RemoteView.ipa Payload
+          ls -la RemoteView.ipa
+          shasum -a 256 RemoteView.ipa
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: RemoteView-ios
+          path: RemoteView.ipa
