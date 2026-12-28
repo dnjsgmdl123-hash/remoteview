@@ -25,7 +25,12 @@ jobs:
 
   ipa:
     needs: bridge
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        # 무료 맥은 자주 모자라서 두 종류에 함께 신청한다.
+        os: [macos-15-intel, macos-26]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
       - run: brew install nasm yasm && mkdir -p /tmp/vcpkg-bin && xcodebuild -version
@@ -36,7 +41,7 @@ jobs:
       - uses: actions/cache@6f8efc29b200d32929f49075959781ed54ec270c # v3
         with:
           path: /tmp/vcpkg-bin
-          key: vcpkg-ios-${{ env.VCPKG_COMMIT_ID }}
+          key: vcpkg-ios-${{ matrix.os }}-${{ env.VCPKG_COMMIT_ID }}
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           channel: "stable"
@@ -80,5 +85,5 @@ jobs:
           shasum -a 256 RemoteView.ipa
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: RemoteView-ios
+          name: RemoteView-ios-${{ matrix.os }}
           path: RemoteView.ipa
