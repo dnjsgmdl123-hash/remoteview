@@ -83,6 +83,8 @@ fn apply(role: Role) {
             // 접속을 받는 쪽은 로그인할 필요가 없다.
             put(&config::HARD_SETTINGS, &[("disable-account", "Y")]);
             put(&config::OVERWRITE_SETTINGS, HOST_LOCKED);
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            crate::remoteview_keep::load();
         }
         Role::Viewer => {
             // 서비스로 설치할 이유가 없다.

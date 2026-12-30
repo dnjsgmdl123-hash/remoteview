@@ -138,6 +138,9 @@ class FfiModel with ChangeNotifier {
 
   Timer? timerScreenshot;
 
+  /// 편의기능이 화면을 기다리는 중이면 저장 창을 띄우지 않고 여기로 알린다.
+  Completer<String>? screenshotWaiter;
+
   Rect? get rect => _rect;
   bool get isOriginalResolutionSet =>
       _pi.tryGetDisplayIfNotAllDisplay()?.isOriginalResolutionSet ?? false;
@@ -487,6 +490,11 @@ class FfiModel with ChangeNotifier {
 
   _handleScreenshot(
       Map<String, dynamic> evt, SessionID sessionId, String peerId) {
+    final waiter = screenshotWaiter;
+    if (waiter != null) {
+      if (!waiter.isCompleted) waiter.complete(evt['msg'] ?? '');
+      return;
+    }
     timerScreenshot?.cancel();
     timerScreenshot = null;
     final msg = evt['msg'] ?? '';

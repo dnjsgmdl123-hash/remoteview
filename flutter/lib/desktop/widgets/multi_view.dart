@@ -7,8 +7,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common/shared_state.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/remote_page.dart';
+import 'package:flutter_hbb/desktop/widgets/game_task_panel.dart';
 import 'package:flutter_hbb/desktop/widgets/send_button.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
+import 'package:flutter_hbb/models/game_tasks.dart';
 import 'package:flutter_hbb/models/input_model.dart';
 import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
@@ -168,6 +170,7 @@ class _MultiViewHostState extends State<MultiViewHost> {
   final Map<String, int> _sentFps = {};
   final RxInt _connected = 0.obs;
   final _doubleClick = DoubleClickDetector();
+  final RxBool _taskPanel = false.obs;
 
   /// 함께 움직이는 포인터의 위치. 화면 크기에 대한 비율이다.
   final Rxn<Offset> _pointer = Rxn<Offset>();
@@ -205,7 +208,8 @@ class _MultiViewHostState extends State<MultiViewHost> {
   }
 
   void _mirrorMouse(InputModel source, Map<String, dynamic> evt) {
-    if (!multiViewSync.value) return;
+    // 편의기능이 PC 마다 따로 누르는 동안에는 섞이지 않게 쉰다.
+    if (!multiViewSync.value || gameTasks.running.value) return;
     final state = widget.controller.state.value;
     final tabs = state.tabs;
     // 크게 보는 동안에는 보이지 않는 PC 가 움직이지 않도록 쉰다.
@@ -235,6 +239,28 @@ class _MultiViewHostState extends State<MultiViewHost> {
     if (page is! RemotePage || !page.isReady) return null;
     return page.ffi.ffiModel.pi.isSet.isTrue ? page.ffi : null;
   }
+
+  List<GameTarget> _taskTargets() => [
+        for (final tab in widget.controller.state.value.tabs)
+          if (_readyFfi(tab) case final ffi?)
+            GameTarget(tab.key, widget.labelGetter(tab.key).value,
+                RemoteGameDevice(ffi)),
+      ];
+
+  Widget _taskPanelView() => Obx(() => _taskPanel.value
+      ? GameTaskPanel(
+          tasks: gameTasks,
+          targets: _taskTargets,
+          onClose: () => _taskPanel.value = false)
+      : const SizedBox());
+
+  Widget _taskButton() => Obx(() {
+        final running = gameTasks.running.value;
+        return GameTaskButton(
+            running: running,
+            open: _taskPanel.value,
+            onTap: () => _taskPanel.value = !_taskPanel.value);
+      });
 
   void _toggleSync() {
     multiViewSync.value = !multiViewSync.value;
@@ -317,7 +343,12 @@ class _MultiViewHostState extends State<MultiViewHost> {
                     : null,
           );
         }),
-        Expanded(child: _tiles()),
+        Expanded(
+          child: Stack(children: [
+            Positioned.fill(child: _tiles()),
+            Positioned(top: 6, right: 12, child: _taskPanelView()),
+          ]),
+        ),
       ]),
     );
   }
@@ -388,6 +419,8 @@ class _MultiViewHostState extends State<MultiViewHost> {
     final page = multiViewPageSize(columns);
     final pages = (count / page).ceil();
     final current = selected.clamp(0, count - 1) ~/ page;
+    // 창이 좁으면 버튼이 넘치지 않게 아이콘만 남긴다.
+    final narrow = MediaQuery.of(context).size.width < 860;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12),
       decoration: const BoxDecoration(
@@ -419,15 +452,18 @@ class _MultiViewHostState extends State<MultiViewHost> {
               () => widget.controller.jumpTo((current + 1) % pages * page)),
           const SizedBox(width: 8),
         ],
+        _taskButton(),
+        const SizedBox(width: 6),
         _syncButton(),
         const SizedBox(width: 8),
         for (final (label, value) in const [('자동', 0), ('2×2', 2), ('3×3', 3)])
           _layoutButton(label, value, columns == value),
         const SizedBox(width: 10),
-        _barButton(Icons.refresh, '모두 다시 연결', '모든 PC를 다시 연결합니다', _reconnectAll),
+        _barButton(Icons.refresh, narrow ? null : '모두 다시 연결', '모든 PC를 다시 연결합니다',
+            _reconnectAll),
         _barButton(
             Icons.list,
-            'PC 목록',
+            narrow ? null : 'PC 목록',
             '연결은 그대로 두고 첫 화면을 엽니다',
             () => rustDeskWinManager.call(
                 WindowType.Main, kWindowMainWindowOnTop, '')),
@@ -557,6 +593,7 @@ class _MultiViewHostState extends State<MultiViewHost> {
                         ),
                       ),
                     if (split && !selected) _syncPointer(tab),
+                    GameTaskShield(tasks: gameTasks, id: tab.key),
                   ],
                 ),
               ),

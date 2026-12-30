@@ -21,6 +21,8 @@ mod rendezvous_mediator;
 pub use self::rendezvous_mediator::*;
 /// cbindgen:ignore
 pub mod remoteview;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod remoteview_keep;
 #[cfg(windows)]
 pub mod remoteview_update;
 pub mod common;

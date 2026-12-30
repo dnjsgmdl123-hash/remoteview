@@ -237,9 +237,14 @@ pub fn set_options(options: HashMap<String, String>) -> ResultType<()> {
 }
 
 pub fn set_password(value: &str) -> ResultType<bool> {
-    change(changes_password(value), || {
+    let updated = change(changes_password(value), || {
         Ok(Config::set_permanent_password(value))
-    })
+    })?;
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if updated {
+        crate::remoteview_keep::password_changed(value);
+    }
+    Ok(updated)
 }
 
 pub fn changes_password(value: &str) -> bool {

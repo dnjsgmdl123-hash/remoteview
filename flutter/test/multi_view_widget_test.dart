@@ -132,6 +132,17 @@ void main() {
     tester.view.physicalSize = const Size(640, 480);
     await tester.pump();
     expect(tester.takeException(), isNull);
+    // 편의기능 창은 버튼으로 열고 닫는다.
+    tester.view.physicalSize = const Size(1280, 720);
+    await tester.pump();
+    await tester.tap(find.text('편의기능'));
+    await tester.pump();
+    expect(find.text('거래소 기능'), findsOneWidget);
+    expect(find.text('연결된 PC가 없습니다'), findsOneWidget);
+    await tester.tap(find.byTooltip('닫기'));
+    await tester.pump();
+    expect(find.text('거래소 기능'), findsNothing);
+    expect(_created, 2);
     await tester.pumpWidget(const SizedBox());
   });
 }
