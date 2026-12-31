@@ -141,7 +141,7 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             _RelativeMouseModeHint(tabController: tabController),
-            const MultiViewButton(),
+            MultiViewButton(controller: tabController),
             const AddButton(),
           ],
         ),
@@ -363,7 +363,6 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
 
   void onRemoveId(String id) async {
     if (tabController.state.value.tabs.isEmpty) {
-      multiViewOpened.value = false;
       // Keep calling until the window status is hidden.
       //
       // Workaround for Windows:
@@ -509,7 +508,6 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
           .toList()
           .join(',');
     } else if (call.method == kWindowEventMultiView) {
-      multiViewOpened.value = true;
       multiViewEnabled.value = true;
       windowOnTop(windowId());
     } else if (call.method == kWindowEventGetSessionIdList) {

@@ -72,11 +72,20 @@ void main() {
                 child: MultiViewHost(
                     controller: controller, labelGetter: (id) => id.obs)))));
 
-    // 한 대만 연결하면 평소 화면, 멀티뷰 버튼으로 열면 한 대여도 막대가 보인다.
+    // 한 대면 나누지 않고 바로 크게 보여 주며 편의기능을 쓸 수 있다.
     expect(find.text('모두 다시 연결'), findsNothing);
-    multiViewOpened.value = true;
-    await tester.pump();
-    expect(find.text('모두 다시 연결'), findsOneWidget);
+    expect(find.text('멀티뷰로 돌아가기'), findsNothing);
+    expect(find.text('편의기능'), findsOneWidget);
+    expect(multiViewActive, isTrue);
+    if (shot != null) {
+      await tester.runAsync(() async {
+        final b = boundary.currentContext!.findRenderObject()
+            as RenderRepaintBoundary;
+        final png = await (await b.toImage())
+            .toByteData(format: ui.ImageByteFormat.png);
+        File('$shot.one.png').writeAsBytesSync(png!.buffer.asUint8List());
+      });
+    }
 
     add('194');
     await tester.pump();
@@ -112,6 +121,15 @@ void main() {
     expect(multiViewEnabled.value, isFalse);
     expect(controller.state.value.selected, 1);
     expect(multiViewActive, isTrue);
+    // 크게 본 채로 편의기능 창을 열고 닫는다.
+    await tester.tap(find.text('편의기능'));
+    // 막대의 더블클릭인지 기다리는 시간
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(find.text('거래소 기능'), findsOneWidget);
+    await tester.tap(find.byTooltip('닫기'));
+    await tester.pump();
+    expect(find.text('거래소 기능'), findsNothing);
     await tester.tap(find.text('멀티뷰로 돌아가기'));
     // 더블클릭인지 기다리는 시간이 지나야 눌린다.
     await tester.pump(const Duration(milliseconds: 400));

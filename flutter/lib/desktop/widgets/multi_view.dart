@@ -39,9 +39,6 @@ const int _kManyTiles = 4;
 /// 분할 화면을 쓰는지. 창 하나에만 해당한다.
 final RxBool multiViewEnabled = true.obs;
 
-/// 멀티뷰 버튼으로 열었는지. 한 대뿐이어도 멀티뷰 화면으로 보여 준다.
-final RxBool multiViewOpened = false.obs;
-
 /// 한 줄에 놓을 칸 수. 0 이면 PC 수에 맞춰 정한다.
 final RxInt multiViewColumns = 0.obs;
 
@@ -90,15 +87,11 @@ Offset? _fraction(Map<String, dynamic> evt, Rect rect) {
   return Offset((x - rect.left) / rect.width, (y - rect.top) / rect.height);
 }
 
-/// 한 대를 크게 보는 중이라 멀티뷰로 돌아가는 막대를 보여 줄지.
+/// 한 대를 크게 보는 중인지. 연결이 한 대뿐이면 나눌 것이 없어 늘 크게 본다.
 bool multiViewZoomed(int count) =>
-    !multiViewEnabled.value &&
-    (count > 1 || (count == 1 && multiViewOpened.value)) &&
-    !stateGlobal.fullscreen.value;
+    count > 0 && !multiViewSplit(count) && !stateGlobal.fullscreen.value;
 
-bool multiViewSplit(int count) =>
-    multiViewEnabled.value &&
-    (count > 1 || (count == 1 && multiViewOpened.value));
+bool multiViewSplit(int count) => multiViewEnabled.value && count > 1;
 
 /// 분할 화면이 실제로 그려지고 있는지. 좌표 계산이 이 값을 본다.
 bool multiViewActive = false;
@@ -240,12 +233,20 @@ class _MultiViewHostState extends State<MultiViewHost> {
     return page.ffi.ffiModel.pi.isSet.isTrue ? page.ffi : null;
   }
 
-  List<GameTarget> _taskTargets() => [
-        for (final tab in widget.controller.state.value.tabs)
-          if (_readyFfi(tab) case final ffi?)
-            GameTarget(tab.key, widget.labelGetter(tab.key).value,
+  /// 멀티뷰에서는 연결된 모든 PC, 크게 볼 때는 보고 있는 PC 만.
+  List<GameTarget> _taskTargets() {
+    final state = widget.controller.state.value;
+    final split = multiViewSplit(state.tabs.length);
+    return [
+      for (var i = 0; i < state.tabs.length; i++)
+        if (split || i == state.selected)
+          if (_readyFfi(state.tabs[i]) case final ffi?)
+            GameTarget(
+                state.tabs[i].key,
+                widget.labelGetter(state.tabs[i].key).value,
                 RemoteGameDevice(ffi)),
-      ];
+    ];
+  }
 
   Widget _taskPanelView() => Obx(() => _taskPanel.value
       ? GameTaskPanel(
@@ -353,13 +354,14 @@ class _MultiViewHostState extends State<MultiViewHost> {
     );
   }
 
-  /// 크게 보는 동안 위에 남는 막대. 누르거나 더블클릭하면 멀티뷰로 돌아간다.
+  /// 크게 보는 동안 위에 남는 막대. 여러 대면 더블클릭해도 멀티뷰로 돌아간다.
   Widget _zoomBar(DesktopTabState state) {
     void back() => multiViewEnabled.value = true;
     final index = state.selected.clamp(0, state.tabs.length - 1);
+    final several = state.tabs.length > 1;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onDoubleTap: back,
+      onDoubleTap: several ? back : null,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8),
         decoration: const BoxDecoration(
@@ -370,8 +372,9 @@ class _MultiViewHostState extends State<MultiViewHost> {
           ),
         ),
         child: Row(children: [
-          _barButton(
-              Icons.arrow_back, '멀티뷰로 돌아가기', '모든 PC를 한 화면에 보여 줍니다', back),
+          if (several)
+            _barButton(
+                Icons.arrow_back, '멀티뷰로 돌아가기', '모든 PC를 한 화면에 보여 줍니다', back),
           const SizedBox(width: 10),
           Expanded(
             child: Obx(() => Text(
@@ -379,10 +382,22 @@ class _MultiViewHostState extends State<MultiViewHost> {
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(color: Colors.black54, fontSize: 12))),
           ),
+          _taskButton(),
+          if (!several) ...[
+            _barButton(Icons.refresh, '다시 연결', '이 PC를 다시 연결합니다', _reconnectAll),
+            _pcListButton(),
+          ],
         ]),
       ),
     );
   }
+
+  Widget _pcListButton({bool narrow = false}) => _barButton(
+      Icons.list,
+      narrow ? null : 'PC 목록',
+      '연결은 그대로 두고 첫 화면을 엽니다',
+      () =>
+          rustDeskWinManager.call(WindowType.Main, kWindowMainWindowOnTop, ''));
 
   Widget _syncButton() {
     final on = multiViewSync.value;
@@ -461,12 +476,7 @@ class _MultiViewHostState extends State<MultiViewHost> {
         const SizedBox(width: 10),
         _barButton(Icons.refresh, narrow ? null : '모두 다시 연결', '모든 PC를 다시 연결합니다',
             _reconnectAll),
-        _barButton(
-            Icons.list,
-            narrow ? null : 'PC 목록',
-            '연결은 그대로 두고 첫 화면을 엽니다',
-            () => rustDeskWinManager.call(
-                WindowType.Main, kWindowMainWindowOnTop, '')),
+        _pcListButton(narrow: narrow),
       ]),
     );
   }
@@ -720,13 +730,18 @@ class _PointerPainter extends CustomPainter {
 
 /// 분할 화면과 크게 보기를 바꾸는 탭 줄 버튼.
 class MultiViewButton extends StatelessWidget {
-  const MultiViewButton({Key? key}) : super(key: key);
+  final DesktopTabController controller;
+  const MultiViewButton({Key? key, required this.controller}) : super(key: key);
 
   @override
-  Widget build(BuildContext context) => Obx(() => ActionIcon(
-        message: multiViewEnabled.value ? '크게 보기' : '멀티뷰',
-        icon: multiViewEnabled.value ? Icons.crop_square : Icons.grid_view,
-        onTap: () => multiViewEnabled.value = !multiViewEnabled.value,
-        isClose: false,
-      ));
+  Widget build(BuildContext context) =>
+      Obx(() => controller.state.value.tabs.length < 2
+          ? const SizedBox()
+          : ActionIcon(
+              message: multiViewEnabled.value ? '크게 보기' : '멀티뷰',
+              icon:
+                  multiViewEnabled.value ? Icons.crop_square : Icons.grid_view,
+              onTap: () => multiViewEnabled.value = !multiViewEnabled.value,
+              isClose: false,
+            ));
 }
