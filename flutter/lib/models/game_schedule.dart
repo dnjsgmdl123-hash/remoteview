@@ -25,6 +25,9 @@ class _Away {
 
   /// 평소 화면이 아니라고 잇달아 확인한 횟수.
   int unknown = 0;
+
+  /// 끝난 보스존에서 나오려고 해 본 횟수.
+  int leaves = 0;
   _Away(this.task, this.since) : checked = since;
 }
 
@@ -48,6 +51,10 @@ class GameSchedule {
     for (final task in GameTask.values)
       if (task != GameTask.hunt) task
   ];
+
+  /// 보스는 21:00~21:05 이다. 이때가 되면 화면을 눌러 마을로 나온다.
+  static const bossEnd = 21 * 60 + 6;
+  static const _maxLeaves = 3;
 
   /// 시각을 정하지 않고 매시간 레드닷을 보는 기능.
   static bool isHourly(GameTask task) =>
@@ -262,6 +269,23 @@ class GameSchedule {
       if (away.unknown == 10) {
         tasks.note('${target.name} · ${away.task.label}: 다른 창이 떠 있어 '
             '사냥터로 보내지 못하고 기다립니다. 화면을 확인해 주세요');
+      }
+      final since = away.since;
+      if (back != true &&
+          away.task == GameTask.boss &&
+          !now.isBefore(
+              DateTime(since.year, since.month, since.day, 0, bossEnd))) {
+        tasks.note('${target.name} · ${away.task.label}: 보스 시간이 끝나 마을로 나갑니다');
+        await tasks
+            .startItems([GameTaskItem(target, GameTask.hunt)], leaveBoss: true);
+        // 아직 끝나는 중이었을 수 있어 1분 뒤 다시 해 본다. 직접 중지했으면 그만둔다.
+        final result = tasks.items.last;
+        if (result.status == GameTaskStatus.done ||
+            result.message == const GameTaskStopped().message ||
+            ++away.leaves >= _maxLeaves) {
+          _away.remove(target.id);
+        }
+        return true;
       }
       if (back != true) continue;
       _away.remove(target.id);

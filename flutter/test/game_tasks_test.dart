@@ -812,6 +812,54 @@ void main() {
     expect(await at(22, 0, back), [GameTask.exchange]);
   }, skip: _skip);
 
+  test('스케줄: 보스가 끝나는 21:06 에 화면을 눌러 나와 사냥터로 보낸다', () async {
+    Future<(_FakeGame, GameTasks)> play(
+        Map<String, String> end, List<int> minutes) async {
+      final game = _FakeGame('town', {
+        ...bossFrames,
+        ...huntFrames,
+        'town': 'synth_bossicon',
+        'end': 'user_bossarea'
+      }, {
+        ...bossMoves,
+        ...huntMoves,
+        ...end
+      });
+      final plan = await schedule({GameTask.boss: 20 * 60 + 52});
+      final tasks = GameTasks(delay: (_) async {});
+      await plan.tick(tasks, DateTime(2027, 1, 1, 20, 52),
+          () => [GameTarget('1', 'A', game)]);
+      expect(game.state, 'auto');
+      game.log.clear();
+      for (final minute in minutes) {
+        await plan.tick(tasks, DateTime(2027, 1, 1, 21, minute),
+            () => [GameTarget('1', 'A', game)]);
+      }
+      return (game, tasks);
+    }
+
+    const click = 'click479,300';
+    const leave = {'auto:$click': 'end', 'end:$click': 'town'};
+    final (early, _) = await play(leave, [0, 3, 5]);
+    expect(early.log, isEmpty, reason: '아직 보스 시간이다');
+    final (game, _) = await play(leave, [5, 6, 7, 8]);
+    expect(game.log, ['auto:$click', 'end:$click', ...huntLog]);
+
+    // 나가지지 않으면 세 번까지만 다시 해 본다.
+    final (stuck, tasks) = await play({}, [6, 7, 8, 9, 10]);
+    expect(stuck.log, List.filled(9, 'auto:$click'));
+    expect(tasks.items.single.message, contains('마을로 나오지 않아'));
+
+    // 아는 창이 열려 있으면 누르지 않는다.
+    final window = _FakeGame('hunt', huntFrames, huntMoves);
+    await expectLater(
+        GameTaskRunner(window,
+                isStopped: () => false, delay: (_) async {}, leaveBoss: true)
+            .run(GameTask.hunt),
+        throwsA(isA<GameTaskException>()));
+    expect(window.log, isEmpty);
+  }, skip: _skip);
+
   test('일일임무: 적합 중 높은 것부터 5개를 수락하고 나온다', () async {
     final game = await _daily();
     expect(await _run(game, GameTask.daily), '일일임무를 5개 수락했습니다');

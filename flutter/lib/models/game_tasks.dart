@@ -71,8 +71,12 @@ class GameTaskRunner {
   /// 일일비경에서 들어갈 곳.
   final DungeonChoice dungeon;
 
+  /// 사냥터로 가기 전에 끝난 보스존에서 나온다.
+  final bool leaveBoss;
+
   GameTaskRunner(this.device,
       {required this.isStopped,
+      this.leaveBoss = false,
       this.dungeon = DungeonChoice.initial,
       Future<void> Function(Duration)? delay,
       this.onStep,
@@ -281,7 +285,25 @@ class GameTaskRunner {
     return frame;
   }
 
+  /// 보스가 끝나면 화면을 두세 번 눌러야 마을로 간다.
+  Future<void> _leaveBoss() async {
+    for (var i = 0; i < 3; i++) {
+      final frame = await _look(i == 0 ? 0 : 1500);
+      if (frame.isOutside) break;
+      if (frame.hasWindow) {
+        throw const GameTaskException('다른 창이 열려 있어 화면을 누르지 않았습니다');
+      }
+      onStep?.call('보스가 끝나 화면을 누릅니다');
+      await _click(GameFrame.bossEnd);
+    }
+    const failed = '화면을 눌렀지만 마을로 나오지 않아 멈췄습니다';
+    await _until((f) => f.isOutside, failed, tries: 30);
+    // 화면이 바뀌는 도중일 수 있어 한 번 더 확인한다.
+    await _until((f) => f.isOutside, failed);
+  }
+
   Future<String> _hunt() async {
+    if (leaveBoss) await _leaveBoss();
     var frame = await _look();
     if (!frame.isHunt) {
       if (!frame.isMain) {
@@ -877,7 +899,8 @@ class GameTasks {
 
   /// [onAway] 는 그 PC 가 비경이나 보스존으로 떠났을 때 불린다.
   Future<void> startItems(List<GameTaskItem> list,
-      {void Function(GameTarget target, GameTask task)? onAway}) async {
+      {void Function(GameTarget target, GameTask task)? onAway,
+      bool leaveBoss = false}) async {
     if (running.value || list.isEmpty) return;
     running.value = true;
     _stop = false;
@@ -904,6 +927,7 @@ class GameTasks {
                   isStopped: () => _stop,
                   dungeon: dungeon.choice.value,
                   delay: delay,
+                  leaveBoss: leaveBoss,
                   onAway: () => onAway?.call(item.target, item.task),
                   onStep: (step) => _log(item, GameTaskLogLevel.step, step))
               .run(item.task);

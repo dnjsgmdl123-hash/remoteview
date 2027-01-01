@@ -128,18 +128,19 @@ class GameFrame {
   }
 
   /// 창이 열려 있지 않은 평소 게임 화면.
-  late final bool isMain = _usable &&
-      !isEvent &&
-      !isExchange &&
-      !isReward &&
-      !isHunt &&
-      !isQuest &&
-      !isBoss &&
-      !isWorldMap &&
-      !isAutoSettings &&
-      !isDungeonList &&
-      !isPresets &&
-      _icon.score(_white) > 0.5;
+  late final bool isMain =
+      _usable && !hasWindow && !isReward && _icon.score(_white) > 0.5;
+
+  /// 버튼이 있는, 아는 창이 열려 있는지. 아무 데나 누르면 안 된다.
+  late final bool hasWindow = isEvent ||
+      isExchange ||
+      isHunt ||
+      isQuest ||
+      isBoss ||
+      isWorldMap ||
+      isAutoSettings ||
+      isDungeonList ||
+      isPresets;
 
   /// F6 아이콘의 레드닷.
   bool get hasEventDot => _redCount(759, 14, 772, 29) >= 4;
@@ -315,6 +316,9 @@ class GameFrame {
   static const settingsConfirm = (820.0, 486.0);
   static const rangeOffX = 853.0;
   static const rangeOnX = 909.0;
+
+  /// 보스가 끝난 뒤 누르는 화면 가운데. 버튼이 없는 자리다.
+  static const bossEnd = (479.0, 300.0);
 
   /// 설정 목록에서 마우스 휠을 굴릴 자리.
   static const settingsList = (800.0, 280.0);
