@@ -285,16 +285,18 @@ class GameTaskRunner {
     return frame;
   }
 
-  /// 보스가 끝나면 화면을 두세 번 눌러야 마을로 간다.
+  /// 보스가 끝나면 한 번 눌러 '토벌 결과' 로, 한 번 더 눌러 마을로 간다.
   Future<void> _leaveBoss() async {
-    for (var i = 0; i < 3; i++) {
-      final frame = await _look(i == 0 ? 0 : 1500);
+    for (var i = 0; i < 6; i++) {
+      final frame = await _look(i == 0 ? 0 : 2000);
       if (frame.isOutside) break;
       if (frame.hasWindow) {
         throw const GameTaskException('다른 창이 열려 있어 화면을 누르지 않았습니다');
       }
-      onStep?.call('보스가 끝나 화면을 누릅니다');
-      await _click(GameFrame.bossEnd);
+      onStep?.call(frame.isBossResult ? '토벌 결과에서 화면을 누릅니다' : '보스가 끝나 화면을 누릅니다');
+      await _click(GameFrame.bossEnd[i % GameFrame.bossEnd.length]);
+      // 결과가 닫혔으면 마을로 가는 중이라 더 누르지 않는다.
+      if (frame.isBossResult && !(await _look(2000)).isBossResult) break;
     }
     const failed = '화면을 눌렀지만 마을로 나오지 않아 멈췄습니다';
     await _until((f) => f.isOutside, failed, tries: 30);
@@ -432,12 +434,33 @@ class GameTaskRunner {
     final preset = await _usePreset(_kBossPreset);
     final changed = await _setAutoRange(false);
     final auto = await _turnOnAuto();
+    final moved = already ? null : await _moveInBoss();
     return [
       already ? '이미 보스존에 있어 이동하지 않았습니다' : '보스존으로 이동했습니다',
       preset,
       changed ? '자율 수행 범위를 껐습니다' : '자율 수행 범위는 이미 꺼져 있습니다',
       auto ? 'AUTO를 켰습니다' : 'AUTO는 이미 켜져 있습니다',
+      if (moved != null) moved ? '8시 방향으로 옮겼습니다' : '자리를 옮기지 못했습니다',
     ].join(' · ');
+  }
+
+  /// 들어온 자리에서 8시 방향으로 걸어간다. 옮겼으면 true.
+  Future<bool> _moveInBoss() async {
+    var moved = false;
+    for (final spot in GameFrame.bossSpots) {
+      final before = await _look();
+      if (!before.isBossZone) {
+        throw const GameTaskException('보스존 화면이 아니라 자리를 옮기지 않았습니다');
+      }
+      onStep?.call('8시 방향으로 자리를 옮깁니다');
+      await _click(spot);
+      final after = await _look(5000);
+      moved = after.isBossZone && after.hasMovedFrom(before);
+      if (moved) break;
+    }
+    // 걷는 동안 AUTO 가 꺼졌으면 다시 켠다.
+    await _turnOnAuto();
+    return moved;
   }
 
   /// 프리셋 창에서 [want] 번째를 쓰게 한다. 이미 쓰고 있으면 누르지 않는다.

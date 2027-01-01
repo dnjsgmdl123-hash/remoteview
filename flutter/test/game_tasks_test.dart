@@ -16,7 +16,12 @@ import 'package:flutter_test/flutter_test.dart';
 final _dir = Platform.environment['RV_GAME_FRAMES'];
 final _skip = _dir == null ? 'RV_GAME_FRAMES 없음' : false;
 
-Future<GameFrame> _load(String name) async {
+/// 화면은 바뀌지 않으므로 한 번 읽은 것을 다시 쓴다.
+final _loaded = <String, Future<GameFrame>>{};
+Future<GameFrame> _load(String name) =>
+    _loaded.putIfAbsent(name, () => _read(name));
+
+Future<GameFrame> _read(String name) async {
   final f = Directory(_dir!)
       .listSync()
       .whereType<File>()
@@ -255,7 +260,8 @@ void main() {
         if (g.isWorldMap) 'map',
         if (g.isAutoSettings) 'settings',
         if (g.isDungeonList) 'dungeon',
-        if (g.isPresets) 'presets'
+        if (g.isPresets) 'presets',
+        if (g.isBossResult) 'result'
       ];
       // ignore: avoid_print
       print(
@@ -267,7 +273,9 @@ void main() {
       expect(g.canEnter, name == 'user_hunt.png', reason: name);
       // 마을 화면에 보스 표시만 얹은 것도 마을이다.
       final town = name == 'user_town.png' || name.contains('bossicon');
-      final zone = name.contains('bossarea');
+      final zone = name.contains('bossarea') ||
+          name == 'user_bossin.png' ||
+          name == 'user_bossmoved.png';
       final menu = name.startsWith('user_menu');
       // 아이콘은 마을과 사냥터에 모두 있다.
       const fields = [
@@ -661,7 +669,8 @@ void main() {
     'range': 'user_autoset',
     'off': 'synth_autoset_off',
     'zone2': 'synth_bossarea_off',
-    'auto': 'user_bossarea',
+    'auto': 'user_bossin',
+    'moved': 'user_bossmoved',
   };
   const bossMoves = {
     'town:click27,426': 'boss',
@@ -675,6 +684,7 @@ void main() {
     'range:click853,360': 'off',
     'off:click820,486': 'zone2',
     'zone2:click854,486': 'auto',
+    'auto:click80,396': 'moved',
   };
 
   test('보스존: 이동해 범위를 끄고 AUTO를 켠다', () async {
@@ -683,8 +693,22 @@ void main() {
     expect(message, contains('보스존으로 이동했습니다'));
     expect(message, contains('프리셋 A 로 바꿨습니다'));
     expect(message, contains('AUTO를 켰습니다'));
+    expect(message, contains('8시 방향으로 옮겼습니다'));
     expect(game.log, bossMoves.keys);
-    expect(game.state, 'auto');
+    expect(game.state, 'moved');
+
+    // 먼 곳으로 못 가면 가까운 곳을 누르고, 그래도 안 되면 남기고 끝낸다.
+    final near = _FakeGame('town', bossFrames, {
+      ...bossMoves,
+      'auto:click80,396': 'auto',
+      'auto:click200,360': 'moved',
+    });
+    expect(await _run(near, GameTask.boss), contains('8시 방향으로 옮겼습니다'));
+    final wall = _FakeGame(
+        'town', bossFrames, {...bossMoves, 'auto:click80,396': 'auto'});
+    expect(await _run(wall, GameTask.boss), contains('옮기지 못했습니다'));
+    expect(wall.log.skip(wall.log.length - 3),
+        ['auto:click80,396', 'auto:click200,360', 'auto:click280,330']);
 
     // 다른 표시가 아래에 있어 보스 표시가 위로 밀려도 찾는다.
     final high = _FakeGame(
@@ -802,7 +826,7 @@ void main() {
     }
 
     expect(await at(20, 52, game), [GameTask.boss]);
-    expect(game.state, 'auto');
+    expect(game.state, 'moved');
     expect(await at(21, 0, game), isEmpty, reason: '보스존에서는 창을 열지 않는다');
     final back = _FakeGame('town', huntFrames, huntMoves);
     expect(await at(21, 5, back), [GameTask.hunt]);
@@ -814,12 +838,13 @@ void main() {
 
   test('스케줄: 보스가 끝나는 21:06 에 화면을 눌러 나와 사냥터로 보낸다', () async {
     Future<(_FakeGame, GameTasks)> play(
-        Map<String, String> end, List<int> minutes) async {
+        Map<String, String> end, List<int> minutes,
+        [void Function(_FakeGame game, int minute)? before]) async {
       final game = _FakeGame('town', {
         ...bossFrames,
         ...huntFrames,
         'town': 'synth_bossicon',
-        'end': 'user_bossarea'
+        'end': 'user_bossresult'
       }, {
         ...bossMoves,
         ...huntMoves,
@@ -829,26 +854,50 @@ void main() {
       final tasks = GameTasks(delay: (_) async {});
       await plan.tick(tasks, DateTime(2027, 1, 1, 20, 52),
           () => [GameTarget('1', 'A', game)]);
-      expect(game.state, 'auto');
+      expect(game.state, 'moved');
       game.log.clear();
       for (final minute in minutes) {
+        before?.call(game, minute);
         await plan.tick(tasks, DateTime(2027, 1, 1, 21, minute),
             () => [GameTarget('1', 'A', game)]);
       }
       return (game, tasks);
     }
 
-    const click = 'click479,300';
-    const leave = {'auto:$click': 'end', 'end:$click': 'town'};
+    const click = 'click479,372';
+    const left = 'click400,372', right = 'click560,372';
+    const leave = {
+      'moved:$click': 'end',
+      'end:$click': 'town',
+      'end:$left': 'town'
+    };
+    // 가운데, 왼쪽, 오른쪽을 번갈아 누른다.
+    final sixty = [
+      for (var i = 0; i < 20; i++)
+        for (final at in [click, left, right]) 'moved:$at'
+    ];
     final (early, _) = await play(leave, [0, 3, 5]);
     expect(early.log, isEmpty, reason: '아직 보스 시간이다');
     final (game, _) = await play(leave, [5, 6, 7, 8]);
-    expect(game.log, ['auto:$click', 'end:$click', ...huntLog]);
+    expect(game.log, ['moved:$click', 'end:$left', ...huntLog]);
 
-    // 나가지지 않으면 세 번까지만 다시 해 본다.
-    final (stuck, tasks) = await play({}, [6, 7, 8, 9, 10]);
-    expect(stuck.log, List.filled(9, 'auto:$click'));
+    // 나가지지 않으면 1분마다 여섯 번씩, 열 번까지 다시 누른다.
+    final tries = [for (var m = 6; m < 18; m++) m];
+    final (stuck, tasks) = await play({}, tries);
+    expect(stuck.log, sixty);
     expect(tasks.items.single.message, contains('마을로 나오지 않아'));
+
+    // 그 뒤에 저절로 마을로 가면 사냥터로 보낸다.
+    final (late, _) = await play({}, [...tries, 20], (game, minute) {
+      if (minute == 20) game.state = 'town';
+    });
+    expect(late.log, [...sixty, ...huntLog]);
+
+    // 결과가 일찍 뜨면 21:06 을 기다리지 않는다.
+    final (soon, _) = await play(leave, [2, 3], (game, minute) {
+      if (minute == 3) game.state = 'end';
+    });
+    expect(soon.log, ['end:$click', ...huntLog]);
 
     // 아는 창이 열려 있으면 누르지 않는다.
     final window = _FakeGame('hunt', huntFrames, huntMoves);

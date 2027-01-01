@@ -28,6 +28,9 @@ class _Away {
 
   /// 끝난 보스존에서 나오려고 해 본 횟수.
   int leaves = 0;
+
+  /// '토벌 결과' 가 떠 있는지.
+  bool ended = false;
   _Away(this.task, this.since) : checked = since;
 }
 
@@ -54,7 +57,7 @@ class GameSchedule {
 
   /// 보스는 21:00~21:05 이다. 이때가 되면 화면을 눌러 마을로 나온다.
   static const bossEnd = 21 * 60 + 6;
-  static const _maxLeaves = 3;
+  static const _maxLeaves = 10;
 
   /// 시각을 정하지 않고 매시간 레드닷을 보는 기능.
   static bool isHourly(GameTask task) =>
@@ -257,7 +260,7 @@ class GameSchedule {
       }
       final bool? back;
       try {
-        back = await _isBack(tasks, target);
+        back = await _isBack(tasks, target, away);
       } catch (e) {
         // 연결이 잠시 끊긴 것일 수 있어 다음에 다시 본다.
         debugPrint('Failed to watch the game: $e');
@@ -273,17 +276,22 @@ class GameSchedule {
       final since = away.since;
       if (back != true &&
           away.task == GameTask.boss &&
-          !now.isBefore(
-              DateTime(since.year, since.month, since.day, 0, bossEnd))) {
-        tasks.note('${target.name} · ${away.task.label}: 보스 시간이 끝나 마을로 나갑니다');
+          away.leaves < _maxLeaves &&
+          (away.ended ||
+              !now.isBefore(
+                  DateTime(since.year, since.month, since.day, 0, bossEnd)))) {
+        tasks.note('${target.name} · ${away.task.label}: 보스가 끝나 마을로 나갑니다');
         await tasks
             .startItems([GameTaskItem(target, GameTask.hunt)], leaveBoss: true);
         // 아직 끝나는 중이었을 수 있어 1분 뒤 다시 해 본다. 직접 중지했으면 그만둔다.
         final result = tasks.items.last;
         if (result.status == GameTaskStatus.done ||
-            result.message == const GameTaskStopped().message ||
-            ++away.leaves >= _maxLeaves) {
+            result.message == const GameTaskStopped().message) {
           _away.remove(target.id);
+        } else if (++away.leaves == _maxLeaves) {
+          // 결과 화면은 몇 분 지나면 저절로 마을로 간다.
+          tasks.note('${target.name} · ${away.task.label}: 더 누르지 않고 '
+              '저절로 마을로 갈 때까지 기다립니다');
         }
         return true;
       }
@@ -297,8 +305,10 @@ class GameSchedule {
   }
 
   /// 돌아왔으면 true, 아직 안이면 false, 알 수 없는 화면이면 null.
-  Future<bool?> _isBack(GameTasks tasks, GameTarget target) async {
+  Future<bool?> _isBack(GameTasks tasks, GameTarget target, _Away away) async {
     var frame = await target.device.capture();
+    away.ended = frame.isBossResult;
+    if (away.ended) return false;
     if (!frame.isMain) return null;
     if (!frame.isOutside) return false;
     // 화면이 바뀌는 도중일 수 있어 한 번 더 확인한다.

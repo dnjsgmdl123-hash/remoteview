@@ -118,6 +118,9 @@ class GameFrame {
   /// 오른쪽 아래에 뜨는 작은 프리셋 창.
   late final bool isPresets = _usable && _presets.score(_lum) > 0.7;
 
+  /// 보스가 끝난 뒤의 '토벌 결과'. 아무 데나 누르면 마을로 간다.
+  late final bool isBossResult = _usable && _bossResult.score(_white) > 0.7;
+
   /// 모두 정산을 누른 뒤의 확인 창. 제목과 청록색 버튼이 모두 맞아야 한다.
   late final bool isSettleConfirm =
       isExchange && _hasConfirmButton && _confirm.score(_lum) > 0.8;
@@ -128,8 +131,11 @@ class GameFrame {
   }
 
   /// 창이 열려 있지 않은 평소 게임 화면.
-  late final bool isMain =
-      _usable && !hasWindow && !isReward && _icon.score(_white) > 0.5;
+  late final bool isMain = _usable &&
+      !hasWindow &&
+      !isReward &&
+      !isBossResult &&
+      _icon.score(_white) > 0.5;
 
   /// 버튼이 있는, 아는 창이 열려 있는지. 아무 데나 누르면 안 된다.
   late final bool hasWindow = isEvent ||
@@ -317,8 +323,24 @@ class GameFrame {
   static const rangeOffX = 853.0;
   static const rangeOnX = 909.0;
 
-  /// 보스가 끝난 뒤 누르는 화면 가운데. 버튼이 없는 자리다.
-  static const bossEnd = (479.0, 300.0);
+  /// 보스가 끝난 뒤 번갈아 누르는 가운데와 그 좌우. 순위표 아래라 버튼이 없다.
+  static const bossEnd = [(479.0, 372.0), (400.0, 372.0), (560.0, 372.0)];
+
+  /// 보스존에서 옮겨 갈 8시 방향. 먼 곳이 막혀 있으면 가까운 곳을 누른다.
+  static const bossSpots = [(80.0, 396.0), (200.0, 358.0), (280.0, 332.0)];
+
+  /// 캐릭터가 움직여 배경이 [other] 와 달라졌는지.
+  bool hasMovedFrom(GameFrame other) {
+    var n = 0, all = 0;
+    for (var y = 65; y < 180; y += 10) {
+      for (var x = 205; x < 700; x += 10) {
+        all++;
+        final gap = _meanLum(x, y, 4, 4) - other._meanLum(x, y, 4, 4);
+        if (gap.abs() > 10) n++;
+      }
+    }
+    return n > all * 0.35;
+  }
 
   /// 설정 목록에서 마우스 휠을 굴릴 자리.
   static const settingsList = (800.0, 280.0);
@@ -1056,6 +1078,38 @@ final _leave = _Mark(
     '1gXhsFPxoADxAFDh0KBQEAAAcjAAkAAAAcBAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==');
 
 /// 자율 수행 설정 창의 첫 탭 이름.
+final _bossResult = _Mark(
+    446,
+    92,
+    68,
+    20,
+    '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');
+
 final _autoSettings = _Mark(
     699,
     61,
