@@ -6,6 +6,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'dart:ui' as ui;
 import 'package:flutter_hbb/desktop/widgets/game_task_panel.dart';
+import 'package:flutter_hbb/models/game_dungeon.dart';
+import 'package:flutter_hbb/models/game_schedule.dart';
 import 'package:flutter_hbb/models/game_tasks.dart';
 import 'package:flutter_hbb/utils/game_screen.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -51,6 +53,9 @@ class _FakeGame implements GameDevice {
   @override
   Future<void> drag(double x, double fromY, double toY) async =>
       _act(toY > fromY ? 'up' : 'down');
+  @override
+  Future<void> wheel(double x, double y, int notches) async =>
+      _act(notches > 0 ? 'wheeldown' : 'wheelup');
 }
 
 class _BlankGame implements GameDevice {
@@ -64,6 +69,8 @@ class _BlankGame implements GameDevice {
   Future<void> click(double x, double y) async => inputs++;
   @override
   Future<void> drag(double x, double fromY, double toY) async => inputs++;
+  @override
+  Future<void> wheel(double x, double y, int notches) async => inputs++;
 }
 
 /// 실제 일일임무 화면 위에 고른 임무와 수락 개수만 바꿔 그리는 가짜 게임.
@@ -109,6 +116,9 @@ class _FakeDaily implements GameDevice {
   Future<void> key(int usbHid) async => fail('키를 누르면 안 된다');
   @override
   Future<void> drag(double x, double fromY, double toY) async {}
+  @override
+  Future<void> wheel(double x, double y, int notches) async =>
+      fail('휠을 굴리면 안 된다');
   @override
   Future<void> click(double x, double y) async {
     if (x == GameFrame.acceptButton.$1 && y == GameFrame.acceptButton.$2) {
@@ -193,6 +203,9 @@ class _FakeList implements GameDevice {
   @override
   Future<void> key(int usbHid) async => fail('키를 누르면 안 된다');
   @override
+  Future<void> wheel(double x, double y, int notches) async =>
+      fail('휠을 굴리면 안 된다');
+  @override
   Future<void> drag(double x, double fromY, double toY) async => offset =
       (offset + ((fromY - toY) * slip).round()).clamp(0, count * pitch - view);
   @override
@@ -206,8 +219,11 @@ class _FakeList implements GameDevice {
   }
 }
 
-Future<String> _run(GameDevice d, GameTask t) =>
-    GameTaskRunner(d, isStopped: () => false, delay: (_) async {}).run(t);
+Future<String> _run(GameDevice d, GameTask t,
+        [DungeonChoice dungeon = DungeonChoice.initial]) =>
+    GameTaskRunner(d,
+            isStopped: () => false, delay: (_) async {}, dungeon: dungeon)
+        .run(t);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -234,7 +250,12 @@ void main() {
         if (g.isExchange) 'exchange',
         if (g.isReward) 'reward',
         if (g.isHunt) 'hunt',
-        if (g.isQuest) 'quest'
+        if (g.isQuest) 'quest',
+        if (g.isBoss) 'boss',
+        if (g.isWorldMap) 'map',
+        if (g.isAutoSettings) 'settings',
+        if (g.isDungeonList) 'dungeon',
+        if (g.isPresets) 'presets'
       ];
       // ignore: avoid_print
       print(
@@ -244,12 +265,93 @@ void main() {
           'pass=${g.isEvent ? g.passReward : '-'} mission=${g.isEvent ? g.missionReward : '-'}');
       expect(kind.length, 1, reason: name);
       expect(g.canEnter, name == 'user_hunt.png', reason: name);
-      expect(g.hasHuntIcon, ['user_town.png', 'user_field.png'].contains(name),
+      // 마을 화면에 보스 표시만 얹은 것도 마을이다.
+      final town = name == 'user_town.png' || name.contains('bossicon');
+      final zone = name.contains('bossarea');
+      final menu = name.startsWith('user_menu');
+      // 아이콘은 마을과 사냥터에 모두 있다.
+      const fields = [
+        'user_field.png',
+        'user_field50.png',
+        'user_field50b.png',
+        'user_field51.png',
+        'user_autoon.png',
+        'user_menu2.png'
+      ];
+      expect(g.hasHuntIcon, town || fields.contains(name), reason: name);
+      expect(g.hasFindEmpty, g.isMain && !town && !zone, reason: name);
+      expect(g.isBossZone, zone, reason: name);
+      expect(g.bossIcon != null, zone || name.contains('bossicon'),
           reason: name);
-      expect(g.hasFindEmpty, g.isMain && name != 'user_town.png', reason: name);
+      expect(g.canMoveToBoss, name == 'user_boss.png', reason: name);
+      expect(g.canShrink, name == 'user_worldmap.png', reason: name);
+      // 비슷한 '공격 제외 대상' 줄에 속으면 안 된다.
+      expect(
+          g.autoRangeRow,
+          ['user_autoset.png', 'synth_autoset_off.png'].contains(name)
+              ? 360
+              : isNull,
+          reason: name);
+      expect(
+          g.isAutoRangeOn,
+          switch (name) {
+            'user_autoset.png' => true,
+            'synth_autoset_off.png' => false,
+            _ => isNull
+          },
+          reason: name);
+      // 전투 중의 일시정지 모양도 켜진 것이다. 켜진 것을 끄면 안 된다.
+      if (name.contains('bossarea_off') ||
+          town ||
+          ['user_field.png', 'user_dungeon.png'].contains(name)) {
+        expect(g.isAutoOn, false, reason: name);
+      } else if (!menu) {
+        expect(g.isAutoOn, isNot(false), reason: name);
+      }
       expect(g.isDailyTab, name == 'user_daily.png', reason: name);
       // 메뉴를 펼쳐도 위쪽 아이콘은 그대로라 평소 화면으로도 보인다.
-      expect(g.hasQuestIcon, name == 'user_menu.png', reason: name);
+      expect(g.hasQuestIcon, menu, reason: name);
+      expect(g.hasDungeonIcon, menu, reason: name);
+      // 옛 화면들은 주간 비경 안이라 남은 시간이 나온다.
+      expect(g.isInDungeon, g.hasFindEmpty && !fields.contains(name),
+          reason: name);
+      expect(
+          g.presetInUse,
+          switch (name) {
+            'user_preset.png' => 3,
+            'synth_preseta.png' => 0,
+            _ => null
+          },
+          reason: name);
+      expect(g.isEnterConfirm, name == 'user_dgconfirm.png', reason: name);
+      expect(
+          [
+            for (var i = 0; i < 6; i++)
+              if (g.isDungeonPicked(i)) i
+          ],
+          switch (name) {
+            'user_dg15.png' => [0],
+            'user_dg610.png' ||
+            'user_dg8.png' ||
+            'user_dgconfirm.png' ||
+            'synth_dgmissing.png' ||
+            'synth_dgshift.png' =>
+              [1],
+            _ => isEmpty
+          },
+          reason: name);
+      if (g.isDungeonList) {
+        // 이벤트 비경이 없으면 목록이 한 칸 위로 밀린다.
+        final top = name == 'synth_dgshift.png' ? 123 : 183;
+        for (var i = 0; i < 6; i++) {
+          if (name == 'synth_dgmissing.png' && i == 3) {
+            expect(g.dungeonRow(i), isNull, reason: '없는 줄');
+            continue;
+          }
+          expect(g.dungeonRow(i)?.$2, closeTo(top + i * 60.2, 2),
+              reason: '$name $i');
+        }
+      }
       // 확인 창은 그 화면에서만 알아봐야 한다.
       expect(g.isSettleConfirm, name == 'user_confirm.png', reason: name);
     }
@@ -364,23 +466,350 @@ void main() {
     expect(game.log, ['main:key64', 'list:click368,66', 'sell:click935,30']);
   }, skip: _skip);
 
-  test('사냥터: 입장한 뒤 빈 곳 찾기까지 누른다', () async {
-    final game = _FakeGame('town', {
-      'town': 'user_town',
-      'hunt': 'user_hunt',
-      'field': 'user_field'
-    }, {
-      'town:click90,42': 'hunt',
-      'hunt:click849,492': 'field',
-    });
-    expect(await _run(game, GameTask.hunt), contains('빈 곳 찾기를 눌렀습니다'));
-    expect(game.log,
-        ['town:click90,42', 'hunt:click849,492', 'field:click89,108']);
+  const huntFrames = {
+    'town': 'user_town',
+    'hunt': 'user_hunt',
+    'field': 'user_field',
+    'preA': 'synth_preseta',
+    'preD': 'user_preset',
+    'fieldD': 'user_field',
+    'off': 'synth_autoset_off',
+    'on': 'user_autoset',
+    'done': 'user_field',
+  };
+  const huntMoves = {
+    'town:click90,42': 'hunt',
+    'hunt:click849,492': 'field',
+    'field:click789,486': 'preA',
+    'preA:click838,372': 'preD',
+    'preD:click870,324': 'fieldD',
+    'fieldD:click822,486': 'off',
+    'off:click909,360': 'on',
+    'on:click820,486': 'done',
+  };
+  const huntLog = [
+    'town:click90,42',
+    'hunt:click849,492',
+    'field:click789,486',
+    'preA:click838,372',
+    'preD:click870,324',
+    'fieldD:click822,486',
+    'off:click909,360',
+    'on:click820,486',
+    'done:click89,108',
+  ];
 
-    // 이미 들어와 있으면 움직이지 않는다.
-    final inside = _FakeGame('field', {'field': 'user_field'}, {});
-    expect(await _run(inside, GameTask.hunt), contains('이미 사냥터'));
+  test('사냥터: 빈 곳 찾기를 누르고 자율 수행 범위를 사용으로 둔다', () async {
+    final game = _FakeGame('town', huntFrames, huntMoves);
+    final message = await _run(game, GameTask.hunt);
+    expect(message, contains('빈 곳 찾기를 눌렀습니다'));
+    expect(message, contains('프리셋 D 로 바꿨습니다'));
+    expect(message, contains('사용으로 바꿨습니다'));
+    expect(game.log, huntLog);
+
+    // 이미 들어와 있으면 움직이지 않고, 이미 사용이면 바꾸지 않는다.
+    final inside = _FakeGame('field', huntFrames, {
+      'field:click789,486': 'preD',
+      'preD:click870,324': 'fieldD',
+      'fieldD:click822,486': 'on',
+      'on:click820,486': 'done'
+    });
+    expect(await _run(inside, GameTask.hunt),
+        allOf(contains('이미 사냥터'), contains('이미 프리셋 D'), contains('이미 사용')));
+    expect(inside.log, [...inside.moves.keys, 'done:click89,108'],
+        reason: '빈 곳 찾기는 늘 누른다');
+
+    // 고르면 창이 저절로 닫혀도 다시 열어 확인한다.
+    final closing = _FakeGame('field', {
+      ...huntFrames,
+      'closed': 'user_field'
+    }, {
+      ...huntMoves,
+      'preA:click838,372': 'closed',
+      'closed:click789,486': 'preD',
+    });
+    await _run(closing, GameTask.hunt);
+    expect(closing.state, 'done');
+
+    // 프리셋이 바뀌지 않으면 설정으로 넘어가지 않는다.
+    final same = _FakeGame(
+        'field', huntFrames, {...huntMoves, 'preA:click838,372': 'preA'});
+    await expectLater(
+        _run(same, GameTask.hunt), throwsA(isA<GameTaskException>()));
+    expect(same.log.last, 'preA:click838,372');
+
+    // 바뀌지 않으면 확인을 누르지 않고 멈춘다.
+    final stuck = _FakeGame(
+        'field', huntFrames, {...huntMoves, 'off:click909,360': 'off'});
+    await expectLater(
+        _run(stuck, GameTask.hunt), throwsA(isA<GameTaskException>()));
+    expect(stuck.log.last, 'off:click909,360');
+  }, skip: _skip);
+
+  const dungeonFrames = {
+    'field': 'user_field50b',
+    'menu': 'user_menu2',
+    'list': 'user_dgevent',
+    'low': 'user_dg15',
+    'high': 'user_dg610',
+    'eight': 'user_dg8',
+    'confirm': 'user_dgconfirm',
+    'inside': 'user_dungeon',
+    'range': 'user_autoset',
+    'preset': 'user_preset',
+  };
+  const dungeonMoves = {
+    'field:click933,30': 'menu',
+    'menu:click797,348': 'list',
+    'list:click97,246': 'high',
+    'high:click240,210': 'eight',
+    'eight:click890,492': 'confirm',
+    'confirm:click545,330': 'inside',
+  };
+
+  test('일일비경: 고른 단계에 들어가 빈 곳 찾기까지 누른다', () async {
+    final game = _FakeGame('field', dungeonFrames, {
+      ...dungeonMoves,
+      'inside:click789,486': 'preset',
+      'preset:click870,324': 'inside',
+      'inside:click822,486': 'range',
+      'range:click820,486': 'inside',
+    });
+    expect(await _run(game, GameTask.dungeon),
+        allOf(startsWith('[강화] 8단계에 들어갔습니다'), endsWith('빈 곳 찾기를 눌렀습니다')));
+    expect(game.log, [
+      ...dungeonMoves.keys,
+      'inside:click789,486',
+      'preset:click870,324',
+      'inside:click822,486',
+      'range:click820,486',
+      'inside:click89,108'
+    ]);
+
+    // 이미 비경 안이면 떠나지 않는다.
+    final inside = _FakeGame('inside', dungeonFrames, {});
+    expect(await _run(inside, GameTask.dungeon), contains('이미 비경'));
     expect(inside.log, isEmpty);
+
+    // 처음 골라진 단계는 다시 누르지 않는다.
+    final first = _FakeGame('low', dungeonFrames, {});
+    await expectLater(
+        _run(first, GameTask.dungeon,
+            const DungeonChoice(DungeonKind.enhance, 1)),
+        throwsA(isA<GameTaskException>()));
+    expect(first.log, ['low:click890,492']);
+  }, skip: _skip);
+
+  test('일일비경: 들어갈 수 없거나 골라지지 않으면 입장을 누르지 않는다', () async {
+    final weak = _FakeGame('high', {
+      ...dungeonFrames,
+      'closed': 'user_field50b'
+    }, {
+      'high:click935,30': 'closed',
+    });
+    expect(
+        await _run(weak, GameTask.dungeon,
+            const DungeonChoice(DungeonKind.enhance, 10)),
+        contains('전투력이 모자라'));
+    expect(weak.log, ['high:click935,30']);
+
+    // 지원을 골랐는데 강화가 열린 채면 멈춘다.
+    final stuck = _FakeGame('high', dungeonFrames, {});
+    await expectLater(
+        _run(stuck, GameTask.dungeon,
+            const DungeonChoice(DungeonKind.support, 7)),
+        throwsA(isA<GameTaskException>()));
+    expect(stuck.log, ['high:click97,366']);
+
+    final same = _FakeGame('high', dungeonFrames, {});
+    await expectLater(
+        _run(same, GameTask.dungeon), throwsA(isA<GameTaskException>()));
+    expect(same.log, ['high:click240,210']);
+  }, skip: _skip);
+
+  test('일일비경: 고른 것을 저장하고 전투력을 보여 준다', () async {
+    var saved = '';
+    DungeonSetting open() =>
+        DungeonSetting(() => saved, (v) async => saved = v)..refresh();
+    final setting = open();
+    expect(setting.choice.value.label, '[강화] 8단계');
+    expect(setting.choice.value.levelLabel(2), '8단계 전투력 490,000');
+    expect(setting.choice.value.levelLabel(4), '10단계 전투력 695,000');
+    await setting.set(setting.choice.value.withRow(0));
+    expect(setting.choice.value.levelLabel(0), '1단계 전투력 38,500');
+    expect(open().choice.value.label, '[강화] 3단계');
+    await setting.set(setting.choice.value.withRow(5).withSlot(4));
+    expect(open().choice.value.label, '[엽전] 10단계');
+    expect(setting.choice.value.row, 5);
+    expect(setting.choice.value.levelLabel(4), '10단계 전투력 695,000');
+    expect(const DungeonChoice(DungeonKind.support, 7).levelLabel(1),
+        '7단계 전투력 385,000');
+    for (final broken in ['x:3', 'coin:11', 'coin', ':']) {
+      expect(DungeonChoice.decode(broken).label, '[강화] 8단계');
+    }
+  });
+
+  const bossFrames = {
+    'town': 'synth_bossicon',
+    'boss': 'user_boss',
+    'map': 'user_worldmap',
+    'zone': 'synth_bossarea_off',
+    'preD': 'user_preset',
+    'preA': 'synth_preseta',
+    'zoneA': 'synth_bossarea_off',
+    'top': 'synth_autoset_top',
+    'range': 'user_autoset',
+    'off': 'synth_autoset_off',
+    'zone2': 'synth_bossarea_off',
+    'auto': 'user_bossarea',
+  };
+  const bossMoves = {
+    'town:click27,426': 'boss',
+    'boss:click840,486': 'map',
+    'map:click835,486': 'zone',
+    'zone:click789,486': 'preD',
+    'preD:click746,348': 'preA',
+    'preA:click870,324': 'zoneA',
+    'zoneA:click822,486': 'top',
+    'top:wheeldown': 'range',
+    'range:click853,360': 'off',
+    'off:click820,486': 'zone2',
+    'zone2:click854,486': 'auto',
+  };
+
+  test('보스존: 이동해 범위를 끄고 AUTO를 켠다', () async {
+    final game = _FakeGame('town', bossFrames, bossMoves);
+    final message = await _run(game, GameTask.boss);
+    expect(message, contains('보스존으로 이동했습니다'));
+    expect(message, contains('프리셋 A 로 바꿨습니다'));
+    expect(message, contains('AUTO를 켰습니다'));
+    expect(game.log, bossMoves.keys);
+    expect(game.state, 'auto');
+
+    // 다른 표시가 아래에 있어 보스 표시가 위로 밀려도 찾는다.
+    final high = _FakeGame(
+        'town', {...bossFrames, 'town': 'synth_bossicon2'}, bossMoves);
+    await expectLater(
+        _run(high, GameTask.boss), throwsA(isA<GameTaskException>()));
+    expect(high.log, ['town:click27,390']);
+  }, skip: _skip);
+
+  test('보스존: 이미 된 것은 다시 누르지 않는다', () async {
+    final game = _FakeGame('zone', {
+      ...bossFrames,
+      'zone': 'user_bossarea',
+      'top': 'synth_autoset_off',
+      'zone2': 'user_bossarea'
+    }, {
+      'zone:click789,486': 'preA',
+      'preA:click870,324': 'zoneA',
+      'zoneA:click822,486': 'top',
+      'top:click820,486': 'zone2',
+    });
+    final message = await _run(game, GameTask.boss);
+    expect(message, contains('AUTO는 이미 켜져'));
+    expect(game.log, game.moves.keys);
+  }, skip: _skip);
+
+  test('보스존: 표시가 없거나 화면이 다르면 더 누르지 않는다', () async {
+    final none = _FakeGame('town', {'town': 'user_town'}, {});
+    expect(await _run(none, GameTask.boss), contains('보스 표시가 없어'));
+    expect(none.log, isEmpty);
+
+    // 도착하지 않으면 설정을 건드리지 않는다.
+    final stuck = _FakeGame(
+        'town', bossFrames, {...bossMoves, 'map:click835,486': 'map'});
+    await expectLater(
+        _run(stuck, GameTask.boss), throwsA(isA<GameTaskException>()));
+    expect(stuck.log.last, 'map:click835,486');
+
+    // 줄을 찾지 못하면 위아래로 찾아보기만 하고 멈춘다.
+    final lost =
+        _FakeGame('zone', bossFrames, {...bossMoves, 'top:wheeldown': 'top'});
+    await expectLater(
+        _run(lost, GameTask.boss), throwsA(isA<GameTaskException>()));
+    expect(
+        lost.log.where((l) => l.contains('click')).last, 'zoneA:click822,486');
+    expect(lost.log, contains('top:wheelup'));
+  }, skip: _skip);
+
+  /// 저장하지 않는 스케줄. [on] 만 체크해 켜 둔다.
+  Future<GameSchedule> schedule(Map<GameTask, int> on) async {
+    var saved = '';
+    final early = DateTime(2026, 12, 31);
+    final schedule = GameSchedule(() => saved, (v) async => saved = v);
+    for (final task in GameSchedule.tasks) {
+      await schedule.setPlan(task,
+          on: on.containsKey(task), minute: on[task], now: early);
+    }
+    await schedule.setEnabled(true, now: early);
+    return schedule;
+  }
+
+  test('스케줄: 비경이 끝나 마을에 있으면 사냥터로 보낸다', () async {
+    final game = _FakeGame('start', {
+      ...dungeonFrames,
+      ...huntFrames,
+      'start': 'user_field50b',
+    }, {
+      ...dungeonMoves,
+      ...huntMoves,
+      'start:click933,30': 'menu',
+      'inside:click789,486': 'preset',
+      'preset:click870,324': 'inside',
+      'inside:click822,486': 'range',
+      'range:click820,486': 'inside',
+    });
+    final plan = await schedule({GameTask.dungeon: 9 * 60});
+    final tasks = GameTasks(delay: (_) async {});
+    Future<void> at(int minute) => plan.tick(tasks,
+        DateTime(2027, 1, 1, 9, minute), () => [GameTarget('1', 'A', game)]);
+    await at(0);
+    expect(game.state, 'inside');
+    game.log.clear();
+    for (var i = 1; i < 5; i++) {
+      await at(i);
+    }
+    expect(game.log, isEmpty, reason: '아직 비경 안이다');
+    // 모르는 창이 떠 있으면 누르지 않고 기다린다.
+    game.state = 'hunt';
+    for (var i = 5; i < 20; i++) {
+      await at(i);
+    }
+    expect(game.log, isEmpty);
+    expect(tasks.logs.where((l) => l.text.contains('기다립니다')), hasLength(1));
+    game.state = 'town';
+    await at(20);
+    expect(game.log, huntLog);
+    // 한 번 보낸 뒤에는 마을에 있어도 다시 보내지 않는다.
+    game.state = 'town';
+    await at(30);
+    expect(game.log, huntLog);
+  }, skip: _skip);
+
+  test('스케줄: 보스 중에는 레드닷을 보지 않고, 끝나면 사냥터로 보낸다', () async {
+    final game = _FakeGame('town', bossFrames, bossMoves);
+    final plan =
+        await schedule({GameTask.boss: 20 * 60 + 52, GameTask.exchange: 0});
+    final tasks = GameTasks(delay: (_) async {});
+    Future<List<GameTask>> at(int hour, int minute, _FakeGame game) async {
+      final before = tasks.logs.length;
+      await plan.tick(tasks, DateTime(2027, 1, 1, hour, minute),
+          () => [GameTarget('1', 'A', game)]);
+      return tasks.logs.length == before
+          ? []
+          : [for (final i in tasks.items) i.task];
+    }
+
+    expect(await at(20, 52, game), [GameTask.boss]);
+    expect(game.state, 'auto');
+    expect(await at(21, 0, game), isEmpty, reason: '보스존에서는 창을 열지 않는다');
+    final back = _FakeGame('town', huntFrames, huntMoves);
+    expect(await at(21, 5, back), [GameTask.hunt]);
+    expect(back.log, huntLog);
+    expect(await at(21, 6, back), [GameTask.exchange]);
+    expect(await at(21, 7, back), isEmpty);
+    expect(await at(22, 0, back), [GameTask.exchange]);
   }, skip: _skip);
 
   test('일일임무: 적합 중 높은 것부터 5개를 수락하고 나온다', () async {
@@ -548,6 +977,23 @@ void main() {
         .first);
     expect(list.position.maxScrollExtent, greaterThan(0));
     expect(list.position.pixels, list.position.maxScrollExtent);
+    // 창이 높으면 모두 보이고, 일일비경의 종류와 단계를 고를 수 있다.
+    tester.view.physicalSize = const Size(800, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpAndSettle();
+    expect(find.text('8단계 전투력 490,000').hitTestable(), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('dungeon-row')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('[강화] 1-5단계').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('dungeon-level')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('5단계 전투력 280,000').last);
+    await tester.pumpAndSettle();
+    expect(tasks.dungeon.choice.value.label, '[강화] 5단계');
+    await tasks.dungeon.set(const DungeonChoice(DungeonKind.enhance, 10));
+    await tester.pumpAndSettle();
     if (shot != null) {
       await tester.runAsync(() async {
         final r = tester.renderObject<RenderRepaintBoundary>(

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_hbb/consts.dart';
+import 'package:flutter_hbb/models/game_dungeon.dart';
 import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/utils/game_screen.dart';
@@ -14,7 +15,9 @@ enum GameTask {
   exchange('거래소', '레드닷이 있으면 열어 판매 대금을 정산합니다'),
   event('이벤트', '레드닷이 있으면 열어 무료 보상을 받습니다'),
   daily('일일임무', '수락 전투력이 높은 순으로 적합한 임무를 5개 수락합니다'),
-  hunt('사냥터 보내기', '사냥터에 입장해 빈 곳 찾기를 누릅니다');
+  hunt('사냥터 보내기', '사냥터에 입장해 프리셋 D로 빈 곳 찾기를 누릅니다'),
+  dungeon('일일비경', '고른 비경에 입장해 프리셋 D로 빈 곳 찾기를 누릅니다'),
+  boss('보스존 보내기', '보스 표시가 뜨면 이동해 프리셋 A로 바꾸고 AUTO를 켭니다');
 
   final String label;
   final String description;
@@ -27,6 +30,9 @@ abstract class GameDevice {
   Future<void> key(int usbHid);
   Future<void> click(double x, double y);
   Future<void> drag(double x, double fromY, double toY);
+
+  /// 그 자리에서 마우스 휠을 굴린다. [notches] 가 양수면 아래로 내린다.
+  Future<void> wheel(double x, double y, int notches);
 }
 
 /// 더 진행하면 안 되는 상황. [message] 를 그대로 보여 준다.
@@ -44,6 +50,10 @@ class GameTaskStopped extends GameTaskException {
 const int _kHidF6 = 0x3F;
 const int _kHidF7 = 0x40;
 
+/// 보스존에서 쓰는 프리셋 A 와 나머지 모든 곳에서 쓰는 D.
+const int _kBossPreset = 0;
+const int _kHuntPreset = 3;
+
 /// 한 대에서 기능을 처음부터 끝까지 한 번 한다.
 ///
 /// 누르기 전마다 화면을 다시 받아 확인하고, 예상과 다르면 더 누르지 않는다.
@@ -55,10 +65,18 @@ class GameTaskRunner {
   /// 누르기 직전마다 무엇을 하는지 알린다.
   final void Function(String step)? onStep;
 
+  /// 비경이나 보스존으로 떠났을 때 알린다. 끝나면 마을로 돌아온다.
+  final VoidCallback? onAway;
+
+  /// 일일비경에서 들어갈 곳.
+  final DungeonChoice dungeon;
+
   GameTaskRunner(this.device,
       {required this.isStopped,
+      this.dungeon = DungeonChoice.initial,
       Future<void> Function(Duration)? delay,
-      this.onStep})
+      this.onStep,
+      this.onAway})
       : _delay = delay ?? Future.delayed;
 
   Future<String> run(GameTask task) => switch (task) {
@@ -66,6 +84,8 @@ class GameTaskRunner {
         GameTask.event => _event(),
         GameTask.daily => _daily(),
         GameTask.hunt => _hunt(),
+        GameTask.dungeon => _dungeon(),
+        GameTask.boss => _boss(),
       };
 
   void _check() {
@@ -267,7 +287,9 @@ class GameTaskRunner {
       if (!frame.isMain) {
         throw const GameTaskException('평소 게임 화면이 아니라 시작하지 않았습니다');
       }
-      if (frame.hasFindEmpty) return '이미 사냥터에 있어 이동하지 않았습니다';
+      if (frame.hasFindEmpty) {
+        return '이미 사냥터에 있어 이동하지 않았습니다 · ${await _startHunting()}';
+      }
       if (!frame.hasHuntIcon) {
         throw const GameTaskException('미니맵에서 사냥터 아이콘을 찾지 못했습니다');
       }
@@ -283,9 +305,232 @@ class GameTaskRunner {
     await _click(GameFrame.enterButton);
     // 이동하는 동안 로딩 화면이 나오므로 넉넉히 기다린다.
     await _until((f) => f.hasFindEmpty, '사냥터에 들어갔는지 알 수 없어 멈췄습니다', tries: 30);
+    return '사냥터에 들어갔습니다 · ${await _startHunting()}';
+  }
+
+  Future<String> _dungeon() async {
+    var frame = await _look();
+    if (!frame.isDungeonList) {
+      if (!frame.isMain) {
+        throw const GameTaskException('평소 게임 화면이 아니라 시작하지 않았습니다');
+      }
+      // 나가면 3분 동안 다시 들어갈 수 없으므로 있던 비경을 떠나지 않는다.
+      if (frame.isInDungeon) {
+        onAway?.call();
+        return '이미 비경 안에 있어 실행하지 않았습니다';
+      }
+      if (!frame.hasDungeonIcon) {
+        onStep?.call('메뉴를 엽니다');
+        await _click(GameFrame.menuButton);
+        await _until((f) => f.hasDungeonIcon, '메뉴에서 비경 탐험을 찾지 못해 멈췄습니다');
+      }
+      onStep?.call('비경 탐험을 누릅니다');
+      await _click(GameFrame.dungeonIcon);
+      frame = await _until((f) => f.isDungeonList, '비경 탐험 창이 열리지 않아 멈췄습니다');
+    }
+    if (frame.isEnterConfirm) {
+      throw const GameTaskException('입장 확인 창이 이미 열려 있어 시작하지 않았습니다');
+    }
+    if (!frame.isDungeonDailyTab) {
+      onStep?.call('일일 탭을 누릅니다');
+      await _click(GameFrame.dungeonDailyTab);
+      await _until((f) => f.isDungeonDailyTab, '일일 탭으로 넘어가지 않아 멈췄습니다');
+    }
+    final row = dungeon.row, slot = dungeon.slot;
+    final name = DungeonChoice.rowLabel(row);
+    // 창이 나타나는 동안에는 글자가 흐려 조금 기다린다.
+    frame = await _until(
+        (f) => f.dungeonRow(row) != null, '목록에서 $name 줄을 찾지 못해 멈췄습니다');
+    if (!frame.isDungeonPicked(row)) {
+      onStep?.call('$name 줄을 누릅니다');
+      await _click(frame.dungeonRow(row)!);
+      frame =
+          await _until((f) => f.isDungeonPicked(row), '$name 줄이 골라지지 않아 멈췄습니다');
+    }
+    if (frame.canEnterStage(slot) == null) {
+      frame = await _until((f) => f.canEnterStage(slot) != null,
+          '${dungeon.level}단계에 들어갈 수 있는지 알 수 없어 멈췄습니다');
+    }
+    if (frame.canEnterStage(slot) == false) {
+      onStep?.call('전투력이 모자라 창에서 나갑니다');
+      await _click(GameFrame.exitButton);
+      await _until((f) => f.isMain, '비경 탐험 창이 닫히지 않았습니다. 화면을 확인해 주세요');
+      return '${dungeon.label}는 전투력이 모자라 들어가지 않았습니다';
+    }
+    if (frame.pickedStage != slot) {
+      onStep?.call('${dungeon.level}단계를 누릅니다');
+      await _click(GameFrame.stage(slot));
+      frame = await _until(
+          (f) => f.isDungeonPicked(row) && f.pickedStage == slot,
+          '${dungeon.level}단계가 골라지지 않아 멈췄습니다');
+    }
+    if (!frame.canEnterDungeon) {
+      throw const GameTaskException('입장 버튼을 누를 수 없어 멈췄습니다. 남은 시간을 확인해 주세요');
+    }
+    onStep?.call('입장을 누릅니다');
+    await _click(GameFrame.dungeonEnterButton);
+    await _until(
+        (f) => f.isEnterConfirm, '입장 확인 창이 뜨지 않아 멈췄습니다. 남은 시간이 없을 수 있습니다');
+    onStep?.call('입장 확인에서 입장을 누릅니다');
+    await _click(GameFrame.dungeonConfirmButton);
+    onAway?.call();
+    await _until((f) => f.isInDungeon, '비경에 들어갔는지 알 수 없어 멈췄습니다', tries: 40);
+    return '${dungeon.label}에 들어갔습니다 · ${await _startHunting()}';
+  }
+
+  Future<String> _boss() async {
+    var frame = await _look();
+    if (!frame.isMain && !frame.isBoss) {
+      throw const GameTaskException('평소 게임 화면이 아니라 시작하지 않았습니다');
+    }
+    final already = frame.isBossZone;
+    if (already) {
+      onAway?.call();
+      onStep?.call('이미 보스존으로 보여 이동은 건너뜁니다');
+    } else {
+      if (!frame.isBoss) {
+        final icon = frame.bossIcon;
+        if (icon == null) return '보스 표시가 없어 실행하지 않았습니다';
+        onStep?.call('보스 표시를 누릅니다');
+        await _click(icon);
+      }
+      await _until((f) => f.canMoveToBoss, '세계지도 이동을 누를 수 없어 멈췄습니다');
+      onStep?.call('세계지도 이동을 누릅니다');
+      await _click(GameFrame.bossMoveButton);
+      await _until((f) => f.canShrink, '축지술을 누를 수 없어 멈췄습니다');
+      // 지도가 보스 자리로 움직이는 동안 누르지 않는다.
+      await _until((f) => f.canShrink, '세계지도가 닫혀 멈췄습니다');
+      onStep?.call('축지술을 누릅니다');
+      await _click(GameFrame.shrinkButton);
+      onAway?.call();
+      await _until((f) => f.isBossZone, '보스존에 도착했는지 알 수 없어 멈췄습니다', tries: 40);
+      // 화면이 바뀌는 도중일 수 있어 한 번 더 확인한다.
+      await _until((f) => f.isBossZone, '보스존에 도착했는지 알 수 없어 멈췄습니다', tries: 10);
+    }
+    final preset = await _usePreset(_kBossPreset);
+    final changed = await _setAutoRange(false);
+    final auto = await _turnOnAuto();
+    return [
+      already ? '이미 보스존에 있어 이동하지 않았습니다' : '보스존으로 이동했습니다',
+      preset,
+      changed ? '자율 수행 범위를 껐습니다' : '자율 수행 범위는 이미 꺼져 있습니다',
+      auto ? 'AUTO를 켰습니다' : 'AUTO는 이미 켜져 있습니다',
+    ].join(' · ');
+  }
+
+  /// 프리셋 창에서 [want] 번째를 쓰게 한다. 이미 쓰고 있으면 누르지 않는다.
+  Future<String> _usePreset(int want) async {
+    final name = '프리셋 ${String.fromCharCode(65 + want)}';
+    Future<GameFrame> open() async {
+      await _click(GameFrame.presetButton);
+      return _until(
+          (f) => f.presetInUse != null, '프리셋 창에서 쓰는 프리셋을 알 수 없어 멈췄습니다');
+    }
+
+    onStep?.call('프리셋을 엽니다');
+    var frame = await open();
+    final change = frame.presetInUse != want;
+    if (change) {
+      onStep?.call('$name 를 누릅니다');
+      await _click(GameFrame.preset(want));
+      frame = await _until((f) => f.isMain || f.presetInUse == want,
+          '$name 로 바뀌지 않아 멈췄습니다. 화면을 확인해 주세요');
+      // 고르면 창이 저절로 닫히는 경우에는 다시 열어 확인한다.
+      if (!frame.isPresets) {
+        frame = await open();
+        if (frame.presetInUse != want) {
+          throw GameTaskException('$name 로 바뀌지 않아 멈췄습니다. 화면을 확인해 주세요');
+        }
+      }
+    }
+    onStep?.call('프리셋 창을 닫습니다');
+    await _click(GameFrame.presetClose);
+    await _until((f) => f.isMain, '프리셋 창이 닫히지 않았습니다. 화면을 확인해 주세요');
+    return change ? '$name 로 바꿨습니다' : '이미 $name 입니다';
+  }
+
+  /// 사냥터와 비경에서 쓰는 프리셋과 범위로 맞추고 빈 곳 찾기를 누른다.
+  ///
+  /// 빈 곳 찾기를 눌러야 사냥하므로 이미 맞춰져 있어도 늘 마지막에 누른다.
+  Future<String> _startHunting() async {
+    final preset = await _usePreset(_kHuntPreset);
+    final changed = await _setAutoRange(true);
     onStep?.call('빈 곳 찾기를 누릅니다');
     await _click(GameFrame.findEmptyButton);
-    return '사냥터에 들어가 빈 곳 찾기를 눌렀습니다';
+    return [
+      preset,
+      changed ? '자율 수행 범위를 사용으로 바꿨습니다' : '자율 수행 범위는 이미 사용입니다',
+      '빈 곳 찾기를 눌렀습니다',
+    ].join(' · ');
+  }
+
+  /// 설정 창에서 자율 수행 범위를 '사용'([want]) 이나 '사용 안 함' 으로 둔다.
+  /// 바꿨으면 true.
+  Future<bool> _setAutoRange(bool want) async {
+    onStep?.call('설정을 엽니다');
+    await _click(GameFrame.settingsButton);
+    var frame = await _until((f) => f.isAutoSettings, '설정 창이 열리지 않아 멈췄습니다');
+    onStep?.call('자율 수행 범위를 찾습니다');
+    frame = await _findAutoRange(frame);
+    final on = frame.isAutoRangeOn;
+    if (on == null) {
+      throw const GameTaskException('자율 수행 범위가 켜졌는지 알 수 없어 멈췄습니다');
+    }
+    if (on != want) {
+      final name = want ? '사용' : '사용 안 함';
+      onStep?.call('자율 수행 범위 $name 버튼을 누릅니다');
+      await _click((
+        want ? GameFrame.rangeOnX : GameFrame.rangeOffX,
+        frame.autoRangeRow!.toDouble()
+      ));
+      frame = await _until(
+          (f) => f.isAutoRangeOn == want, '자율 수행 범위가 $name 상태로 바뀌지 않아 멈췄습니다');
+    }
+    if (!frame.canConfirmSettings) {
+      throw const GameTaskException('설정 창의 확인 버튼을 찾지 못해 멈췄습니다');
+    }
+    onStep?.call('확인을 누릅니다');
+    await _click(GameFrame.settingsConfirm);
+    await _until((f) => f.isMain, '설정 창이 닫히지 않았습니다. 화면을 확인해 주세요');
+    return on != want;
+  }
+
+  /// 목록을 끝까지 내려 보고, 없으면 끝까지 올려 본다.
+  Future<GameFrame> _findAutoRange(GameFrame frame) async {
+    for (final notches in const [2, -2]) {
+      var same = 0;
+      for (var i = 0; i < 30 && same < 2; i++) {
+        if (frame.autoRangeRow != null) {
+          // 목록이 미끄러지는 중이면 누를 자리가 어긋나므로 멈춘 뒤에 쓴다.
+          final next = await _look(500);
+          if (next.autoRangeRow == frame.autoRangeRow) return next;
+          frame = next;
+          continue;
+        }
+        _check();
+        await device.wheel(
+            GameFrame.settingsList.$1, GameFrame.settingsList.$2, notches);
+        final next = await _look(800);
+        if (!next.isAutoSettings) {
+          throw const GameTaskException('설정 창이 닫혀 멈췄습니다');
+        }
+        same = next.isSameSettings(frame) ? same + 1 : 0;
+        frame = next;
+      }
+    }
+    throw const GameTaskException('설정에서 자율 수행 범위를 찾지 못해 멈췄습니다');
+  }
+
+  /// AUTO 가 꺼져 있을 때만 누른다. 켜진 것을 누르면 꺼진다. 눌렀으면 true.
+  Future<bool> _turnOnAuto() async {
+    final frame =
+        await _until((f) => f.isAutoOn != null, 'AUTO가 켜졌는지 알 수 없어 멈췄습니다');
+    if (frame.isAutoOn == true) return false;
+    onStep?.call('AUTO를 누릅니다');
+    await _click(GameFrame.autoButton);
+    await _until(
+        (f) => f.isAutoOn == true, 'AUTO를 눌렀지만 켜지지 않았습니다. 화면을 확인해 주세요');
+    return true;
   }
 
   Future<String> _event() async {
@@ -427,6 +672,10 @@ class RemoteGameDevice implements GameDevice {
     if (display == kAllDisplayValue) {
       throw const GameTaskException('모니터를 하나만 골라 주세요');
     }
+    // 스케줄이 화면을 살피는 중일 수 있어 잠시 기다린다.
+    for (var i = 0; i < 50 && ffi.ffiModel.screenshotWaiter != null; i++) {
+      await _pause(100);
+    }
     if (ffi.ffiModel.screenshotWaiter != null) {
       throw const GameTaskException('다른 캡처가 진행 중입니다');
     }
@@ -506,6 +755,20 @@ class RemoteGameDevice implements GameDevice {
   }
 
   @override
+  Future<void> wheel(double x, double y, int notches) async {
+    await _mouse(kMouseEventTypeDefault, x: x, y: y, left: false);
+    await _pause(120);
+    for (var i = 0; i < notches.abs(); i++) {
+      _ensureUsable();
+      await bind.sessionSendMouse(
+          sessionId: ffi.sessionId,
+          msg: json.encode(
+              {'type': 'wheel', 'x': '0', 'y': notches > 0 ? '-1' : '1'}));
+      await _pause(80);
+    }
+  }
+
+  @override
   Future<void> drag(double x, double fromY, double toY) async {
     await _mouse(kMouseEventTypeDefault, x: x, y: fromY, left: false);
     await _pause(120);
@@ -576,15 +839,23 @@ class GameTasks {
   /// 지금 진행 중인 PC. 멀티뷰가 그 칸의 마우스를 막는 데 쓴다.
   final Rxn<String> currentId = Rxn<String>();
 
-  GameTasks({this.delay});
+  final DungeonSetting dungeon;
+
+  GameTasks({this.delay, DungeonSetting? dungeon})
+      : dungeon = dungeon ?? DungeonSetting.memory();
 
   void stop() => _stop = true;
 
-  void _log(GameTaskItem item, GameTaskLogLevel level, String message) {
+  void _log(GameTaskItem item, GameTaskLogLevel level, String message) =>
+      _addLog(level, '${item.target.name} · ${item.task.label}: $message');
+
+  void _addLog(GameTaskLogLevel level, String text) {
     if (logs.length >= maxLogs) logs.removeAt(0);
-    logs.add(GameTaskLog(DateTime.now(), level,
-        '${item.target.name} · ${item.task.label}: $message'));
+    logs.add(GameTaskLog(DateTime.now(), level, text));
   }
+
+  /// PC 와 상관없는 안내를 기록에 남긴다.
+  void note(String text) => _addLog(GameTaskLogLevel.step, text);
 
   void _finish(int i, GameTaskStatus status, String message, [Object? error]) {
     items[i] = items[i].to(status, message);
@@ -597,14 +868,21 @@ class GameTasks {
   }
 
   Future<void> start(List<GameTarget> targets, Set<GameTask> tasks) async {
-    if (running.value || targets.isEmpty || tasks.isEmpty) return;
-    running.value = true;
-    _stop = false;
-    items.value = [
+    await startItems([
       for (final target in targets)
         for (final task in GameTask.values)
           if (tasks.contains(task)) GameTaskItem(target, task)
-    ];
+    ]);
+  }
+
+  /// [onAway] 는 그 PC 가 비경이나 보스존으로 떠났을 때 불린다.
+  Future<void> startItems(List<GameTaskItem> list,
+      {void Function(GameTarget target, GameTask task)? onAway}) async {
+    if (running.value || list.isEmpty) return;
+    running.value = true;
+    _stop = false;
+    dungeon.refresh();
+    items.value = list;
     final broken = <String>{};
     try {
       for (var i = 0; i < items.length; i++) {
@@ -624,7 +902,9 @@ class GameTasks {
         try {
           final message = await GameTaskRunner(item.target.device,
                   isStopped: () => _stop,
+                  dungeon: dungeon.choice.value,
                   delay: delay,
+                  onAway: () => onAway?.call(item.target, item.task),
                   onStep: (step) => _log(item, GameTaskLogLevel.step, step))
               .run(item.task);
           _finish(i, GameTaskStatus.done, message);
@@ -644,4 +924,4 @@ class GameTasks {
   }
 }
 
-final gameTasks = GameTasks();
+final gameTasks = GameTasks(dungeon: dungeonSetting);

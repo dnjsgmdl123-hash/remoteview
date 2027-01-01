@@ -105,6 +105,19 @@ class GameFrame {
 
   late final bool isQuest = _usable && _quest.score(_lum) > 0.7;
 
+  late final bool isBoss = _usable && _boss.score(_lum) > 0.7;
+
+  late final bool isWorldMap = _usable && _worldMap.score(_lum) > 0.7;
+
+  /// 비경 탐험 창. 입장 확인 창이 떠 있어도 그렇다.
+  late final bool isDungeonList = _usable && _dungeonList.score(_lum) > 0.7;
+
+  /// 톱니바퀴를 누르면 오른쪽에 뜨는 설정 창. 위쪽 아이콘은 가리지 않는다.
+  late final bool isAutoSettings = _usable && _autoSettings.score(_lum) > 0.7;
+
+  /// 오른쪽 아래에 뜨는 작은 프리셋 창.
+  late final bool isPresets = _usable && _presets.score(_lum) > 0.7;
+
   /// 모두 정산을 누른 뒤의 확인 창. 제목과 청록색 버튼이 모두 맞아야 한다.
   late final bool isSettleConfirm =
       isExchange && _hasConfirmButton && _confirm.score(_lum) > 0.8;
@@ -121,6 +134,11 @@ class GameFrame {
       !isReward &&
       !isHunt &&
       !isQuest &&
+      !isBoss &&
+      !isWorldMap &&
+      !isAutoSettings &&
+      !isDungeonList &&
+      !isPresets &&
       _icon.score(_white) > 0.5;
 
   /// F6 아이콘의 레드닷.
@@ -144,6 +162,248 @@ class GameFrame {
   bool get canEnter {
     final (r, g, b) = _median(770, 478, 930, 500);
     return isHunt && r > 200 && g > 180 && r - b > 60;
+  }
+
+  /// 사냥터 보내기를 할 수 있는 마을이나 사냥터. 비경과 보스존에서는 false 다.
+  bool get isOutside => hasHuntIcon && !isInDungeon;
+
+  // ---- 프리셋 ----
+
+  static const presetButton = (789.0, 486.0);
+  static const presetClose = (870.0, 321.0);
+
+  /// [index] 번째(A 가 0) 프리셋을 누를 자리. 두 칸씩 다섯 줄이다.
+  static (double, double) preset(int index) =>
+      (746 + index % 2 * 92, _presetY(index));
+
+  static double _presetY(int index) => 345.5 + index ~/ 2 * 25.6;
+
+  /// 주황색 E 가 붙은, 지금 쓰는 프리셋. 하나로 정해지지 않으면 null.
+  int? get presetInUse {
+    if (!isPresets) return null;
+    final used = <int>[];
+    for (var i = 0; i < 10; i++) {
+      final cx = 713 + i % 2 * 88, cy = _presetY(i).round();
+      var n = 0;
+      for (var y = cy - 4; y <= cy + 4; y++) {
+        for (var x = cx - 5; x <= cx + 5; x++) {
+          final (r, g, b) = _rgb(x, y);
+          if (r - b > 45 && r - g > 20) n++;
+        }
+      }
+      if (n >= 15) used.add(i);
+    }
+    return used.length == 1 ? used.first : null;
+  }
+
+  // ---- 일일비경 ----
+
+  static const dungeonIcon = (797.0, 350.0);
+  static const dungeonDailyTab = (65.0, 67.0);
+  static const dungeonEnterButton = (890.0, 491.0);
+  static const dungeonConfirmButton = (545.0, 331.0);
+
+  /// 펼친 메뉴에 비경 탐험이 보이는지.
+  bool get hasDungeonIcon => _usable && _dungeonIcon.score(_white) > 0.7;
+
+  bool get isDungeonDailyTab =>
+      isDungeonList &&
+      _meanLum(30, 67, 6, 4) > 90 &&
+      _meanLum(133, 67, 6, 4) < 60;
+
+  /// [row] 번째 비경([강화] 1-5, 6-10, [지원] … 순서)을 누를 자리.
+  ///
+  /// 이벤트 비경이 있고 없음에 따라 밀리므로 글자로 찾는다.
+  (double, double)? dungeonRow(int row) {
+    final y = _dungeonRowY(row);
+    return y == null ? null : (97, y + 14.0);
+  }
+
+  /// 왼쪽 목록의 글자를 살짝 흐린 것. 반 픽셀 어긋나도 모양이 비슷하게 남는다.
+  late final _softRows = _soften(110, 500, _white);
+  int _softRow(int x, int y) => _softRows[y * 110 + x];
+
+  late final _rowY = <int, int?>{};
+  int? _dungeonRowY(int row) =>
+      _rowY.putIfAbsent(row, () => _findDungeonRow(row));
+
+  int? _findDungeonRow(int row) {
+    if (!isDungeonList) return null;
+    final mark = _dungeonRows[row];
+    final (score, x, y) = mark.find(_softRow, 20, 26, 98, 480);
+    if (score < 0.6) return null;
+    // 없는 줄을 찾으면 비슷한 줄이 나오는데, 그 줄의 글자와 더 닮았다.
+    for (final other in _dungeonRows) {
+      if (other == mark) continue;
+      if (other.find(_softRow, x - 2, x + 2, y - 2, y + 2).$1 > score - 0.015) {
+        return null;
+      }
+    }
+    return y + mark.h ~/ 2;
+  }
+
+  /// 그 비경이 골라져(금색) 있고 오른쪽 단계 목록도 그것으로 바뀌었는지.
+  bool isDungeonPicked(int row) {
+    final y = _dungeonRowY(row);
+    if (y == null || y + 38 >= height) return false;
+    final (r, _, b) = _median(28, y + 24, 70, y + 36);
+    if (r - b < 35) return false;
+    final low = _stage1.score(_white), high = _stage6.score(_white);
+    return row.isEven
+        ? low > 0.6 && low > high + 0.04
+        : high > 0.6 && high > low + 0.04;
+  }
+
+  static double _stageY(int slot) => 137 + slot * 35.4;
+
+  /// 위에서 [slot] 번째(0~4) 단계를 누를 자리.
+  static (double, double) stage(int slot) => (240, _stageY(slot));
+
+  /// 전투력이 초록이면 들어갈 수 있어 true, 빨강이면 false.
+  bool? canEnterStage(int slot) {
+    final y = _stageY(slot).round() + 6;
+    var green = 0, red = 0;
+    for (var i = y - 5; i <= y + 5; i++) {
+      for (var x = 192; x < 256; x++) {
+        final (r, g, b) = _rgb(x, i);
+        if (g - r > 35 && g - b > 20) green++;
+        if (r - g > 60 && r - b > 50) red++;
+      }
+    }
+    if (green >= 40 && red < 10) return true;
+    if (red >= 40 && green < 10) return false;
+    return null;
+  }
+
+  /// 흰 테두리가 둘린 단계. 하나로 정해지지 않으면 null.
+  int? get pickedStage {
+    final on = [
+      for (var slot = 0; slot < 5; slot++)
+        if (_edgeLum(_stageY(slot).round()) > 130) slot
+    ];
+    return on.length == 1 ? on.first : null;
+  }
+
+  double _edgeLum(int y) =>
+      [for (var x = 184; x <= 189; x++) _meanLum(x, y, 0, 8)].reduce(math.max);
+
+  bool get canEnterDungeon {
+    final (r, g, b) = _median(848, 480, 932, 502);
+    return isDungeonList && r > 200 && g > 170 && r - b > 60;
+  }
+
+  /// '입장 확인' 창. 오른쪽 노란 버튼이 입장이다.
+  bool get isEnterConfirm {
+    if (!isDungeonList || _enterConfirm.score(_lum) < 0.8) return false;
+    final (r, g, b) = _median(505, 322, 575, 340);
+    return r > 200 && g > 170 && r - b > 60;
+  }
+
+  /// 비경 안이면 나가기 글자 대신 남은 시간이 나온다. 주간 비경도 그렇다.
+  bool get isInDungeon {
+    if (!hasFindEmpty) return false;
+    final timer = _timerZero.find(_white, 3, 9, 110, 116).$1;
+    return timer > 0.62 && timer > _leaveLabel.score(_white) + 0.08;
+  }
+
+  // ---- 보스존 ----
+
+  static const bossMoveButton = (840.0, 487.0);
+  static const shrinkButton = (835.0, 486.0);
+  static const settingsButton = (822.0, 486.0);
+  static const autoButton = (854.0, 485.0);
+  static const settingsConfirm = (820.0, 486.0);
+  static const rangeOffX = 853.0;
+  static const rangeOnX = 909.0;
+
+  /// 설정 목록에서 마우스 휠을 굴릴 자리.
+  static const settingsList = (800.0, 280.0);
+
+  /// 왼쪽 아래의 필드 보스 표시. 다른 표시와 함께 쌓이므로 세로로 찾는다.
+  (double, double)? get bossIcon {
+    if (!isMain) return null;
+    final (score, x, y) = _bossIcon.find(_white, 12, 20, 330, 440);
+    if (score < 0.7) return null;
+    // 뿔 둘레의 붉은 빛이 없으면 모양만 비슷한 것이다.
+    final (r, _, b) = _median(x - 2, y - 2, x + _bossIcon.w + 2, y + 6);
+    if (r - b < 20) return null;
+    return (x + _bossIcon.w / 2, y + _bossIcon.h / 2);
+  }
+
+  /// 필드 보스 탭이 골라져 있고 청록색 '세계지도 이동' 을 누를 수 있는지.
+  bool get canMoveToBoss {
+    if (!isBoss || _meanLum(34, 67, 5, 4) < 90) return false;
+    final (r, g, b) = _median(752, 478, 790, 497);
+    return b - r > 40 && g - r > 25;
+  }
+
+  /// 초록 '축지술' 을 누를 수 있는지. 옆의 '축지부 사용'(아이템)은 청록색이다.
+  bool get canShrink {
+    if (!isWorldMap) return false;
+    final (r, g, b) = _median(808, 478, 862, 495);
+    return g - r > 25 && g - b > 25;
+  }
+
+  /// 나가기는 있는데 사냥터의 빈 곳 찾기도, 마을의 사냥터 아이콘도 없는 곳.
+  bool get isBossZone =>
+      isMain && _leave.score(_white) > 0.6 && !hasFindEmpty && !hasHuntIcon;
+
+  /// 설정 목록에서 '자율 수행 범위' 줄의 세로 가운데. 안 보이면 null.
+  late final int? autoRangeRow = () {
+    if (!isAutoSettings) return null;
+    // 아래의 거리 막대까지 보이는 자리에서만 찾는다.
+    final (score, x, y) = _autoRange.find(_lum, 710, 718, 90, 413);
+    if (score < 0.75) return null;
+    // '공격 제외 대상' 처럼 비슷해 보이는 줄에 더 가까우면 아니다.
+    final rival = [
+      for (final other in [_attackExcept, _keepAttack])
+        other.find(_lum, x - 2, x + 2, y - 2, y + 2).$1
+    ].reduce(math.max);
+    return score > rival + 0.08 ? y + _autoRange.h ~/ 2 : null;
+  }();
+
+  /// 자율 수행 범위가 '사용' 이면 true, '사용 안 함' 이면 false.
+  bool? get isAutoRangeOn {
+    final y = autoRangeRow;
+    if (y == null) return null;
+    // 고른 쪽만 바탕이 밝다. 글자를 피해 양 끝을 본다.
+    final off = _meanLum(830, y, 2, 3), on = _meanLum(930, y, 2, 3);
+    if ((on - off).abs() < 15) return null;
+    if (on < off) return false;
+    // '사용' 이면 바로 아래에 거리를 정하는 - 와 + 가 있다.
+    final slider = [
+      for (final x in const [766, 922]) _meanLum(x, y + 31, 3, 1)
+    ];
+    return slider.every((v) => v > 90) ? true : null;
+  }
+
+  bool isSameSettings(GameFrame other) => !_differs(other, 700, 90, 936, 455);
+
+  /// 설정 창의 청록색 확인 버튼.
+  bool get canConfirmSettings {
+    final (r, g, b) = _median(778, 478, 803, 494);
+    return isAutoSettings && b - r > 40 && g - r > 25;
+  }
+
+  /// AUTO 가 주황(전투 중에는 일시정지 모양)이면 true, 흰색이면 false.
+  bool? get isAutoOn {
+    if (!isMain) return null;
+    var n = 0, warm = 0;
+    for (var y = 474; y < 496; y++) {
+      for (var x = 844; x < 865; x++) {
+        final (r, _, b) = _rgb(x, y);
+        if (r < 120) continue;
+        n++;
+        warm += r - b;
+      }
+    }
+    if (n < 25) return null;
+    final mean = warm / n;
+    return mean > 30
+        ? true
+        : mean < 15
+            ? false
+            : null;
   }
 
   // ---- 일일임무 ----
@@ -388,6 +648,24 @@ class GameFrame {
   }
 }
 
+/// 둘레 3x3 의 평균.
+Uint8List _soften(int w, int h, int Function(int x, int y) at) {
+  final out = Uint8List(w * h);
+  for (var y = 0; y < h; y++) {
+    for (var x = 0; x < w; x++) {
+      var sum = 0, n = 0;
+      for (var j = math.max(0, y - 1); j <= math.min(h - 1, y + 1); j++) {
+        for (var i = math.max(0, x - 1); i <= math.min(w - 1, x + 1); i++) {
+          sum += at(i, j);
+          n++;
+        }
+      }
+      out[y * w + x] = sum ~/ n;
+    }
+  }
+  return out;
+}
+
 double _ncc(List<int> a, List<int> b) {
   final n = a.length;
   var sa = 0.0, sb = 0.0;
@@ -414,6 +692,11 @@ class _Mark {
   _Mark(this.x, this.y, this.w, this.h, String base64)
       : _pixels = base64Decode(base64);
 
+  _Mark._(this.x, this.y, this.w, this.h, this._pixels);
+
+  _Mark get soft =>
+      _Mark._(x, y, w, h, _soften(w, h, (i, j) => _pixels[j * w + i]));
+
   double score(int Function(int x, int y) at) {
     var best = -1.0;
     for (var dy = -5; dy <= 5; dy++) {
@@ -423,6 +706,22 @@ class _Mark {
             for (var i = 0; i < w; i++) at(x + dx + i, y + dy + j)
         ];
         best = math.max(best, _ncc(_pixels, patch));
+      }
+    }
+    return best;
+  }
+
+  /// 왼쪽 위가 주어진 범위 안에 있는 가장 비슷한 자리와 점수.
+  (double, int, int) find(
+      int Function(int x, int y) at, int x0, int x1, int y0, int y1) {
+    var best = (-1.0, x0, y0);
+    for (var top = y0; top <= y1; top++) {
+      for (var left = x0; left <= x1; left++) {
+        final score = _ncc(_pixels, [
+          for (var j = 0; j < h; j++)
+            for (var i = 0; i < w; i++) at(left + i, top + j)
+        ]);
+        if (score > best.$1) best = (score, left, top);
       }
     }
     return best;
@@ -666,3 +965,494 @@ final _questIcon = _Mark(
 final _zeroDigit = base64Decode(
     'TE1OTk5OTk5MTU5OTk5OTkxNTk5OTk5OTU+Q4fGzZE5NfcGYd8ClVU+ZrGJOnqxcT52sXU'
     '+cqV1Oma5jTp+sW057w5x+xKBTTk+E0uajXE1OTk1QUE1OTU9PT09PT09PT09PT09PT08=');
+
+/// 보스토벌 창 제목.
+final _boss = _Mark(
+    62,
+    24,
+    54,
+    18,
+    'EQ8PEQ8PEREREBEREBIRERERERERDQ0QERERERITERAREhIRERERERESExMQDxMSEhMQDx'
+    'ISDwkKCQ8QEREREQ4LCQ0RERERERIPDw8MEREREhIPCAgIBwcHBwcHBwcJEw4MEBESEw0N'
+    'DwsNBFSjPQYRERERChuRfQ8OEREREQsYo6MdCxEREhIDX4uHiIiIiIiIiY9IBASEog0AAA'
+    'iUlQUbAHXtWgAAAAAAABbPvhgMEREREQM33LMTDREREhEGo+HW1tbW1tbW1+JzAASn0lhI'
+    'SVnLvQggAHDciFZZWVlZV2jKsBYMEREREQCB5WkAExIREQ8GoM5DJigoKCgoJykWCgSd2N'
+    'jb3NbOxJyfAHDY1eDh4eHh4d3WrRcMEREVAjTJ25koAA4SEQ8Hn85bSEpKSkpKSk0jCQWh'
+    'yUo7PE290MfGAG/bhUtOTk1NS1zLsxcMEhAAFajatNrGWgcEFBEGmtjd39/f39/f3+hkAA'
+    'Wjy1ZISVfGuSY4AHDiUAAAAAAAAAfGtRcKBQk0qOmRGF/O4Y8jAxAGns5aSEhJSEhISEoi'
+    'CAae09HT09DQqwAVAHLimWZpZ2dpZnbQtRgCTp3R55EPAQAwpubISwIHoM8uAQMDAwMDBA'
+    'QHEAZAdnNxb3FyYxMyAHHb1t7d2trb3tnYsBUAn+OwZggEEhIADnTVbAAGpOLIxMK5vMTF'
+    'xM+PDAIxv7y5uLm4ub7AByVBPT1Aqs5VOz1AMgsHMj8RAAsUEhETCgAtEw0FbZqWl6TUw5'
+    'aWl6FnBwcynZeVlpeWl5iYCgAAAAAAnNMZAAAAAAMNAAAAAAAAAAABAQAAABADAAAAACXX'
+    'oAAAAAAABgU0q66wsLKxsbCxKF1cW1pcsM1qWFpaXzoOXmViYmJiYmJjYmJlXQ5AYV1dWX'
+    'XUtV9bXV9hLgBA2buam52cnJybXefj3+Dg2Nne4uLj740V0OTe39/f397g3t7j0BaN6N/e'
+    '39zV1t3g3+LqZgA+3MGfoKOhoaKhIlFNTE1NTE1OS0pMUzEJREdGRkZGRkdHR0ZHQgctSE'
+    'dGR0hGR0dISEdJIwUzqKaqqaqqqqmqBQAAAAAAAAAAAAAAAAIJAAAAAAAAAAAAAAAAAAsE'
+    'AAAAAAAAAAAAAAAABhMKBgUEBAUGBQYGERISEhISEhISEhISEhIREhISEhISEhISEhISEh'
+    'ITFBQUExISEhMUFBQUFBMSEA8PDw8PEBAQERERERERERERERERERERERERERERERERERER'
+    'ERESExMTEhERERITExMTExMTExMTExMTExMT');
+
+/// 세계지도 창 제목.
+final _worldMap = _Mark(
+    62,
+    24,
+    54,
+    18,
+    'HBwbGBcbHBoWFhkZGBobGRgXFxgaHBkWGRsYGR0cGRgYGBgZGBkcGxkbHh4cGRoaGxsbGx'
+    'saHBwaGx0aGhobGxkjKBwZHR8gHyAdFxkfFhotIhUcHiEgICAgISAYICwgGRseISAhIiIh'
+    'ISEhHBggaYcyEzOLiEZwiD0jV4OKiIxdF1OtUjW1cAcyeImIh4eIiX47WadeFhZPhoKDg4'
+    'ODg4OFHBYiiLQ9EDijolF/mkMocK65vM6OJmTNXzvPfwQ+ore5wsW8uKpOZr5qFBp7z8C3'
+    'uLi4uLi6HBUkibU7DjafoE98mEQaLEFBarebQ3TJXDrKfQcgPURbmaptRz8dX7xoFBuC0o'
+    'dETExMTExNHBQljLE7HUmmn098mEYXFRYNRaa/p7bLWzrKfQoZFhQziJZCFhQLX71oFBuB'
+    '0GYHGRkYGBgYHRIvn6hIc6S/nk58mEYZGRoQSai9obLLXDrKfQscGhhAnJQ9GBoOYL1oFB'
+    'uC0GQDGRgYGBgYHQ47tatTea3Cn058mEYZGhwQT7GTOXHJXTrKfQscGxtNsJo/GhsPYL1o'
+    'FBuC0XclNDMyMzMzHQxFwsRxJVCqn098mEYZGhwRWrmQPXfJXDrKfQscGiBewLVkJBgOYL'
+    '1oFByB0q+UlpaWlpeZGxFax8yjLCmdn098mEYZGhghdsG6orbLWzrKfQsbGC+Bw8KgVSEM'
+    'YL1oFRpemZaWoL3Fp5aYEyeJt5y+djqen098mEYXExZIoLGVja7LXDrKfgoWG1aspImrmE'
+    'gOXb1oGBUgLCwpR5mwWCstIGi8jEmgrm+in098l0UaJkuQs3U0JnbJXTrKfggiUpmyZDNz'
+    's4s0ZLxoFRkbFBURMIynQhIUSK2qShBftqCqoFB9mEImYaO0fzMQBmPMXjrLfApJqLF2Kh'
+    'E1h6xicr1pCjdub25sfK6+hm1uR4ZWHA4ra3mdlkt+mkMmYY1wNBgbEGDBWDvOfgpJkWov'
+    'FxgaQW1IcL9qA0aanp2coKmtop2dISwbFxsYHi9dXTBWaTMaKC4iGBoeET53OSyLWAsiMy'
+    'EXGx0aGiAWR4JKCi5ZXFtbWlhXWltbFxUYHBwaFRcfIBkeIhsZFxUXGx0eGRwlGhgoIBUZ'
+    'FhgcHR0dGhYUHScdFxsdHR0dHh4dHR0dHBwcHBwcHRsZGRoXFhodHR0dHR0dHRoYGhoVGB'
+    'wdHB0dHR0dHR4dGhYZHR0bGxsbHBwcHBwcHBwcHBwcHBwdHR0dHB0dHR0dHR0dHR0dHR0d'
+    'HR0dHR0dHR0dHR0eHh4eHh4eHh4eHx8fHx8f');
+
+/// 왼쪽 아래의 필드 보스 표시(흰 뿔 부분만).
+final _bossIcon = _Mark(
+    16,
+    417,
+    22,
+    20,
+    'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+    'AAAAAAAAAAAAAAAAAAAAAAAAAAAEsAAAAAAAAAAAAAAAAAAAAAAAAAAFZ/AAAAAABVdTYA'
+    'AAAAAAAAAAAAAGt8SQAAAAAAAGuCUAAAAAAAAAAARoCBPAAAAAAAAAAAZoJrIQAAAAAAQY'
+    'GCTAAAAAAAAAAAAAB0gnYAAAAAAGqCgigAAAAAAAAAAAAAXYKCSgAAAABwentWPnh6dn+A'
+    'fX9aOHGCgmIAAAAAbIJ8e3mCfnh6end7dnR8goI+AAAAAC5vfoCCgXhzcnFwdXyBf3lVAA'
+    'AAAAAAH3uCgn94dHFuc4KCgoJOAAAAAAAAACSCf1Vbc3hydnxwVGeCVwAAAAAAAABognsa'
+    'ADBvfYBcDQBSgoFKAAAAAAAAMFOCUQAAVoJ/KwAkenY+MgAAAAAAAAAAXoJran+CgnRvgI'
+    'ItAAAAAAAAAAAAAABZgnh5gn57goAuAAAAAAAAAAAAAAAAAFcqEyYXE1E9AAAAAAAAAAAA'
+    'AAAAAAAJAAAAAAAAAAAAAAAAAAA=');
+
+/// 미니맵 왼쪽 아래의 나가기(흰 부분만).
+final _leave = _Mark(
+    14,
+    98,
+    20,
+    26,
+    'AAAAAAAAAAEAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+    'AAAAAAAAAAAAAAAAAAAAAKEgYQFg0AAAAAAAAAAAAAVW1tcHF2dHRNCQAAAAAAAAAAAAlf'
+    'RhcVFhgjKAYAAAAAAAAAAAAABFchAAAAAAAADQAAAAAAAgAAAAAFVyEAAAAAAAA8LwAAAA'
+    'AAAAAAAAVXIQAAAAsOJlltNwAAAAAAAAAABVchAABCcXN1dXpzOwAAAAAAAAAIXCIAAAUT'
+    'FS1XaDYAAAAAAAAAAAZaIwAAAAAAACsfAAAAAAAAAAAABFchAAAAAAAAAAAAAAAAAAAAAA'
+    'ADWB4AAAAAAAAAAAAAAAAAAAAAAAdia2loaGhlXzYAAAAAAAAAAAAAAAsVFRcXFxUaJwsA'
+    'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+    'QDAAcUAAAAAAAFAAA4AAABOCY4cXtWQE0dYnJvVkMaAEIAAAA+GQAAIEs5TgAAAEFRPxsA'
+    'QQAAAV5UAAAkRzJ5LgABRUU7FwBEAAABNxUABUk2L1MAACZLIUAbAF5YU2RYKjd6TQArUR'
+    '1gXhsFPxoADxAFDh0KBQEAAAcjAAkAAAAcBAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==');
+
+/// 자율 수행 설정 창의 첫 탭 이름.
+final _autoSettings = _Mark(
+    699,
+    61,
+    64,
+    15,
+    'MzEvMzMwLzEyNDU1NDIyMzI1ODg4OTk5Njc2NTY4ODk5Ozk1NTU0NDU2NTQ0MjEtMzgxMD'
+    'E1NTEvLy0wLS0xMjM1OD07Ojw7Ozg2Nj1MUU5IPjY2ODg5OTo8QEI/OjUzMkVLPDlAQERA'
+    'NjQ1MjY5Ojg0Mjk7PD05Oj47Njk9ODQ2SmlzdXRva2VOPk1mf4qAemtNOzg4OTk8RF5qVD'
+    's2PEx4hm1nb2F0Wjk4OjU7U2dRPVNnX1VndHR2cWJpZ0k3OWCZtMK6paSbalKFp56TkJ+1'
+    'gUY3ODg4PVCInGs8PFuKwdS9sbKUsHo9OTg2RICkfmiRooVsj7nDv7GeqJtiPDhNb5+9kG'
+    'yVqnhfn8axnZ2z0JNMOT09Pk55vMuTWUhcl8zcxLfRx9WHPz07PV+y066fv8GNWGOfy8Kr'
+    'vdu8bDs2Ok6KrWxDhrmfgp/Cx8XHxsSWVTo+SGmWtby2tqd8b5mwuru80MbXiEE+R3Kpv7'
+    'W4uK6vi2J2q8fDt7XQwHQ6NDdSnMF7R4LDvqSszNvW2N/NrWU5Pluds594aIKcjXmbt8O/'
+    't7+mzoxCO0qHvKSNoKyjooZvipuLkqSasrNwODQ4YLrhq22BtaCKrNnk2Nvs5bRhN0Fwwc'
+    'erkYiVqKOCgavV1s3Os8GAREBFbamspauyu7OIY3mYn67BwMKaVDE5VI++vrilnal3ZaLb'
+    '5ODg5/CpVzpHcK3BydXWy8Gug3miwb23t73EfERFQl2z19fV1djHjF2Ctriop67LpFcxRH'
+    '60lGSDtL+yem2r3uTh3uTurV5CTFxtepG+xZx/dmeJvL6ejpa00odDQkFjyefm5+fkzo9k'
+    'lLybb2h4u7dqNkZxflI3TXmgonVsnsXKx8jN0aJhR0tNTk1hlp5tSUZLaqHHxbm+xbJxRU'
+    'RFY7bKyMjHx7iLWGulwLu3ureBRzM7QUI4NzpDV15RT2Jvc3Z1dHdrVUxOTUtKU3J2V0RE'
+    'SE1fdHx6eXVjUUhFRVFocXNxcHFrXUdHWGVscGlYQTQzODQ1NTk7Ojs+QD9CREdKS0pKTU'
+    '9NS0pLTU9UU0xJS0pIRkxSUE9NSUtIRUdJSEdKRkRHRkJAPT4/QkU7NTU2NTc4ODc6PT08'
+    'PT8/QEBBQ0ZGRkhLS0pKS01MSUlKS0xKSklLTEtLSktNS0lKSUdGRkNCQkNCQkBAQD4/Oj'
+    'o5OTg1ODg4Ozw+Pz9AQkNDREZISUpKSkpLTExMTExMTExLS0tNTU1NTUxMTExMS0pKSkhH'
+    'RkVFRURCQUA/PTw8Ojk5');
+
+/// 설정 창의 자율 수행 범위.
+final _autoRange = _Mark(
+    714,
+    353,
+    60,
+    14,
+    'NjQ2NzUzNDg1NDU0NTUzNDg1NDU1NDQzMzU1NjY0NTQyNTc3Njg1NDY1MzY1NDQzMzQzMT'
+    'M0NTMyNTY1NTUzMzIwMTUzMjQzMzM0ODk3NDU1NDUyNDY2NjU1NTYyMTM3NzU1NDIzMzM0'
+    'NjQxMDM2MjA0MjAwMDMxMzU4P0A8Oz1AOzg5RU9RU0xANTEzNDY2NUNGOTMyMT5IQj1FSE'
+    'RCNy84QjwzPT88QkQ4ND9IPjI4QD80LzZdgY2MhX57ZUZVgpmXk41zTDQyNDY0NXN9RCsx'
+    'RHKYjXuDhHtmQCxJbWNKZHJte2s8VX6NfVhYdmA8LzhmkMjSqZ+skFh3tsS3s7ytcD0xND'
+    'MyUK26ZjU5Xqjc07zBx7KCRSlYm6GKqraxuopMk6OdrpOAonY/NDY4Qq28W2OjoGuFt7iq'
+    'qrayeT4vNj5Ui7q9mmxMW6rQz8XF1buAQylbqcG4zM3Jy41as4linquPo3Q9NTMtOrC6TV'
+    'iquIiQu9DZ1tCxdD0tP2eSrZSJp6VvWaq9vsfBx698QydSmq6lu7SruYpRn6aNpaCOoXQ/'
+    'NzMvXb7HdGitvJKfzuLl4+PLhUEsTZKyn3ltiKOSYJS4xMi+u6N0QSxNjbnEyq+ito5Mic'
+    'DHuJyaqHU9MjVMl7W1po+pnGyP1Obg4OLMgT4wU5WtoaemmqScZn+0v7KxuKt4PitLjL26'
+    'saOmvJdZib/ZvZuor3Y7LzlxqoRynKesi1iI2Orj4ePLgT4vR2p4gLzBjHxyWXuytJ2is7'
+    'J5QCpJkcGsmpeqxZtJXZXFlGGIqHg/Lzxpd1BBY4OQd1N8u8jCwMKtd0AwOUFBSZWXVEJA'
+    'QGORop2eoZBiPC5Hgq+pn52ptYQzMmOTYzJeh2o+MzlFQTo4OklWT0BUcXd0cnRnUDoyNz'
+    'czNGBdNTEwNT5Vb3p4blVBMzE9V3J8fn5+dVYxMUNXRzVGVUo2NjY3ODg2MzM2NTQ5Ojw8'
+    'ODk4NTMzNjc3Mzw4MTMxNjQ0Nzo7ODQ1NTExNjo/Pz47NzQxMTM2NTI0NTUyNzQ1NTY3ND'
+    'EvLjM2MzI0LzA0NjU1NDQ0MjMyMTMxNTYxLjEzMzM1NTExMzMzNTcyLzAwNDMyMTEyMjEy');
+
+/// 자율 수행 범위와 헷갈리기 쉬운 줄들.
+final _attackExcept = _Mark(
+    714,
+    207,
+    60,
+    14,
+    'Ly0tLSwsLC0uLS0tLS0tLS0uLi4tLS0tLS0sLC0uLS0tLi4tLS4uLi4tLS0sLCwtLi4uLS'
+    '0uLSwtLi4uLzAvLy8vLS0uLS0sLCwsLS4uLi4tLCwsLS0vLy8tLCwsLC0uLi4uLiwsLC0u'
+    'Li4uLi4tLC4uLi8vLi4uOExSU1JTTT40O0NGRT07QkE2LzA5QUBDRUNSVjswOkQ9MDZHRD'
+    'IsMDc/QUJKSlNJNC0yPDkwO05HLy0vVYifoJ2jrY1PeKW0s6ebnH5KKDl1q7aupomelUtX'
+    'nrejbl18dDcpQ3mrrp6jjKWHQChOl2E0VYlzNSwrO1Jzr49sp7NRWHWLscfCwpxSKTZssM'
+    'mkuqi9p12WvaCfoZKYijgkTpW1lYWwoLyZQC542o88YLGhSy0qPklpvZlbkbBeQ1BzpMDF'
+    'yZpQLixFgaOOuqe2nmW2oEtorqqVhjgmUY6IRECYssmWU3CtvKaBhK2aRy4wY4qr08utpp'
+    'Vygqe6sqayxJZOLSdDi7euyqe1oliXq3+QppOThzgqVZGGPj6dz+Wfb6CqgaC9rp1xLis4'
+    'XJC1u7m9qXRflcrCmYSVr5JNKylNnsmkt5+4qUdeqsy7hnWWiTcnVpSKRkadutKZbIyQiJ'
+    'yuuadmLCk3YbXJraO9x5BNaqW5s7TCx5pOLDVqq7iwxKW6qktTgMCkcYGhhjUlVZmeZmOi'
+    'm7eRWpDMsZ+mxrhoLywwYLCvjH+au5tMP05aXGB9ppRQKkR6jnqXu5uwoFuOpr6yoaephT'
+    'UnUpSxoJ20lLSQU4rGmXyCr6xlMSwvQm+KjYqMg2A6MS4uLi9GdHFFLT1VUEFUeXKMgEtx'
+    'fIKCfYGGbjQpQWF5eXKEdZB4RFqKlI6Oim1DLS0vLjhKVVdRQjIuMC8tLS0zQUA1MDEyMC'
+    '4wPEBKRzU7PD8/PUBFQDAtMTU7PDhBQUlEMzRFV1tZSzgvLS4vLSsnJicoKi0vLy8vLy8u'
+    'KysuLy4tLi8uKyspKi4sKyoqKikoKi4uLSsrKywqKikqLi0pKCgoKi0uLy8vLi4uLi8vLy'
+    '8vLy8vLy8uLi4uLi4uLi4vLy8vLy8vLy8vLi4uLi4uLi4vLy8vLy8vLy8vLy8vLy8vLy8v');
+
+/// 기본 공격 사용 유지.
+final _keepAttack = _Mark(
+    714,
+    415,
+    60,
+    14,
+    'NDU3Nzc4ODY1Njg2NTk6ODYzNjk5OTk4ODg4OTk3Nzk9Pjw7OTc3ODg4OTg3Nzg4Nzg5OT'
+    'Y1NTY4OTk5NDc3NjY1Njo8OTU3Nzc3ODc2Nzk5OTczMzMyNTg0NTk5NzU1NTY3NzU2ODc1'
+    'NTc4OTk3NTg8PTs4ODg5NDc8QUI/P0VLST5GST45O0BEPjg5OTxBQ0JCRUU8PEVJSEZBQ0'
+    'dEPTg2Nzg6OTVDU0g1OUlbZl9NQjk5MjlpnKmmjmt2e1t2jHBdXXiHZ0A0Q22VpaWkqqR2'
+    'V4uvs6+ej5BuRTc5NEZ8bEFhimRAcJ+ur6iUcks7Mjdeh5G1vIyZmmqTxa6WmbK4gkY0P1'
+    'hxjaiYm8KbVW6GmMPVvrmERjM5NVOpjUhzpGpRrsmgi5mxrGg9NDc7QDuFvZWln2qW2NLA'
+    'xdLGhUk2Pk1Ud6aDe76lTUBRf8Pfz8GGRTA4OV2yj0d3tYRblsiznKm8o1s6Njc0MSd8uY'
+    'eioXCSzNTU0cu9g0o5TniQq8awqsWjZ3iVqauovbuGSDM2PG28lUp1xrmMm9Ll3tvPomI7'
+    'NzQyL0OftnGcpHqYw8nTyriyh087T4C2zc/T2cCEb63VwpaLr7aDSTQzSIvMtmZ6wbqctt'
+    'Pg4t3RsnU+NjY/SITCmmKYpXmhyLGln5+hfk84QHC7z8LF2MJvTIG3xMHDyL5+RDA6ba++'
+    'xJias4NUh7vMzMzBlFM3Mzhpn76XUVSQn2yRt45vbW5rWUM1RoW3nnl4oL6SSUZeaWpzk6'
+    'x9RDJZoLWChKe+sHFarqyPhZGtrGs/NDlpjHpONUp5hVyCt7GnqqibcUY2PV6JnJ6iqZhm'
+    'PzQ2OjY9Y4lzRjhYf3lRTXKYlGFFgKOurq2lhlU+NjdCSUA2NjxHS0FSam9wcnJpUz03Oj'
+    '1OYGxvZFA7NTQzNTMzQVRSQj5GSkZAPEVSVUY0PlhxeHFgSz05NjYwMTU3NjUxMDMzMjEx'
+    'MTIxMzY4ODc2NDQ0MDE1NTY2Nzc2Nzw/QEE+Ozs/PTkzMTQ0Ly40NzY0NTk4NTU1NTU2Nj'
+    'Y2NjY1NDQ1NDQ0Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Oj9AQUFAQD8+PDg0MjI1ODg3Njc4OTk5');
+
+/// 비경 탐험 창 제목.
+final _dungeonList = _Mark(
+    62,
+    24,
+    60,
+    18,
+    'IR4YHiIjIRoZIB8VEx8jHBoZGRcXGBceJB8SFCAkJCQlJB4aGhkZGRsaISAWFx8lJSQmHh'
+    'gWICYjJB8VGig5Hh0jHC42GhpLVx0YJUJCQUJCQEIfDR5YShkiJCQlHTA+PT09PT09Ix1V'
+    'SxwhGRgOKo5tERQXFyZcEXHFPRIhH5a7KxuxzSsJZsvLycrKw8VsLFrQpxkfJCQkEH/IxM'
+    'fGxsfLXyTMsSULRGFWetnDYlthJjbXEX/dRw8eH6vSMBmtyi0LPXJxcG9wqNKqwcnWnxof'
+    'JCQjD47Ug2tvb3ByMifLryMAkNPDwMDAvsfTUizUEHrZRQ4bHabMLRirxy4WFQ0PDwQJkd'
+    'V6eJbRnxoeIyMjD43PcVRZWFpVEirFxpRAKER1oKuplmA+FjbTD3rZSAwSIKnMLhisxy0Z'
+    'HxUSEBRc0L1INFnJoxofIyMjD4nUz9LS0dTNPSDB0+J7AFbBybi7yqBZeZ/TEHnUrJ6do8'
+    'fFLRmtxyoQKUhOYZ3WwWqw1MvUnhkfJCMkD43Oa0tQUFdVL0TDuV4oJMm8SBQfac7AxM/U'
+    'EHnUwb69wNDFLhuuyCsIadHS1MGPNgVieo3VpxoeJCMkEI/Vj3h7foSVtZHCrRkHK7+/Vj'
+    'Q5ctWNOGPTEHvXXiInOLDJLRquxisLP2xQVUAjLDAfEDaffhgfJCMlEXu8ubu8urWpile+'
+    'qSUdF0utxbu/xZMlAC3REHzaQQcVGafLLxuvxisWEgA2hqy8xcfBs6NwGBMkJCMlEzh8fn'
+    '5/fnhnUFyskCUgFy90mKWfjWBNTmiyEHzaQg0YHKbMLxquxioZE1PM06+UgX+Qp8rRcBMi'
+    'JCQlF0HDzM/Oz9LR19PQpCYeE3/RyMrLzNDW1c/PEHzaVRccKa7MMBquxisWFJHjdgUCAw'
+    'MDAFLRwCUcJCQkF0rQoFVUVFVUUmvOricdFITYgE1RU1NUTXTTD4HcvbCwtNLPMxivxisY'
+    'EHffoldHOTdDUIraohweJCQlFknRhhQSExUTDjrJrygdFITWbi4zNDQ1LV3VEV6en6Kjoa'
+    'CVJRy00C8XGCGCxNTNw8HL1M2cNRAjJCQlFkvVzr27vL++u8DcsCYcEobdzcrMy8rMy83c'
+    'GBIVFRYXFRUTERljcRwcIxQPMUxgfH9oUTsWEh8jJCQkGy+CiIuKiYyMiYqIYhkhFzZVVl'
+    'dZWFdXVlZWIh8dHR4dHR0dIhwQDBgkIyQhFAwMDw8NDREcIyMiIiIkIhQODg4ODA4QDg4O'
+    'DhslIxIKCgoNCwoLCw0NIiMjIiIiIiIiISIgHyIjIiMkJCUkIiMjJCMjIiIiIiIjJCMiIS'
+    'IiISMkIyMjJCUkIyUmJSYoJiYmJicmIiIiIiIiIiIiIiEiIiEiIiIiIiMjIyMiIiIiIiIi'
+    'IiIiIiIiIiIiIiMjJCQjJCQkJCQkJCQkJCQkJCUl');
+
+/// 펼친 메뉴의 비경 탐험(흰 부분만).
+final _dungeonIcon = _Mark(
+    782,
+    338,
+    30,
+    34,
+    'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+    'AAAAAAAAAAAAAAAAAAAAAAAAAAAABAKQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAANCgZS'
+    'XUEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABhXVRUdXlEAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+    'AAAFNVVTsAAQALBAAAAAAAAAAAAAAAAAAAAAAAAAAARVVTWS0AACQxNxMAAAAAAAAAAAAA'
+    'AAAAAAAAAAAsW1VYOAAOUkgYGkwAAAAAAAAAAAAAAAAAAAAAABRaNiIeAAAcIR0lHzAQAA'
+    'AAAAAAAAAAAAAAAAAAABdAABoyIygoLTI3MgAAAAAAAAAAAAAAAAAAAAAAAAAAAFSAgYB/'
+    'f4CAbgAlVwIAAAAAAAAAAAAAAAAAAFU1ABIcAAAAAAAJJABEXzQAAAAAAAAAAAAAAAAAO1'
+    'xOAFdCAAAAAAAJdgAkZUwAAAAAAAAAAAAAAAAAWlUbAGZNAAAAAAAMggAAKkoAAAAAAAAA'
+    'AAAAAAAAKwAAAGpLAAAAAAAMgQAAAAAAAAAAAAAAAAAAAAAAAAgBAGZNAAAAAAAMfAA0VS'
+    'AAAAAAAAAAAAAAAAAAQmBUAGFLAAAAAAANegZDXV0TAAAAAAAAAAAAAAAdYVxSAGpQAAAA'
+    'AAASgQhJXWE4AAAAAAAAAAAAAAAfPjo0AEctAAAAAAABWgAsPz0MAAAAAAAAAAAAAAAAAA'
+    'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwY2FhZGFhZGVlZ2dkYmRjYWlOAAAAAAAA'
+    'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+    'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+    'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+    'oPEQAAFwAAAAAQDAoAEAAAACcAAAkAJwALIR4gAAICN0MxTAAAAEFOPjgHQRQYQEs+Gy4Q'
+    'NQMxHBgbAAAAJyksRAAAADs9LisKRSATNRgyLkMKOhE4GhYXACAzGAQdJgAAACs6MTMpPA'
+    'AAMho0DCcPIgAIGxcbAAo8MyssGQAAABlANjczPQAAMkE2HjYNOgY1IBkYAEA9AAAWRwAA'
+    'ACg9ExMlSAAARiEhJEALEBERAAIAAAAhICUhAAAAABIsGhsiLQAAIhoZHSYAAAAAAAAAAA'
+    'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
+
+/// 비경 입장 확인 창 제목.
+final _enterConfirm = _Mark(
+    454,
+    181,
+    50,
+    16,
+    'MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjExMTEyMjIyMjIyMjIxMTExMjIyMjIyMjIyMTEyMj'
+    'IyMTExMjIyMTEyMjIyMjIyMjIxMTMxMTMzMjIvMTIyMi8xMzExMTAxMjIyMDExMTIzMywq'
+    'LSssNDMxMjMsKCcnJygrMzAzNDQzNTAsMD01LS4yLTI1MysqKikwMzEtMDExMjIuRoeumF'
+    'csP6qELlqBgHp9g3BerFIrNDIzQ0hq1Y9KRVi0bywvWJetgUEoVrFWKzE0Lk/O5cbd5WRE'
+    '7qooj93X9+jYuXrtdi8yMzSa09by39G3evqPH2fi4c7ruzdm9W8rMzMtku9jLEfTsUbkqC'
+    '09Omz3tEcwYPLjiC4yMGW94N3j0Hhm8alTv9NLNn7ydl7rbCszMy2T82goRNSyReWoLi1G'
+    'wfPksk9e77lqMzApYuWzf5vqilXx8KjRpx8gS+yPW+xsLDQ0LkrE5Mvi52hF5qcrjOrla2'
+    'bQzoTnZiYzMy5QzMuxwN9uVvOqTbDmaUaZ9GZf6mssNDQzLG60n49XIkLMmC+FnFtTX4OZ'
+    'ccVeLDM0NVyUyPzdpY6Z8owhU8nr5e6kL2TrbS42NDI1ssNlZ21vfeGfMDNuxeXg2NvYo0'
+    'QxNDE0pN7R2dTTyqDghik5iKeHZTUmaPFwLjU0MzO08M7Mzc3R+qUmVe/NblRMZK7xezAz'
+    'NS5lzdnV1dXKx9+EJlrtjxghJiNStFYxNDQzMrjbiIeIhY/vpiZV7tl7bGtxvPJyLzU3ME'
+    'eEi4mKi4mj+pElW/S5b3d2dnuEWDEzNDIyq+zd3d3e3e6bMDNvxuHh4OHTgDQzNjY1My0r'
+    'KiwtJFjkiCdY2urn6Obn5+eKLjM0NTRBSkxLS0tLST80Myo1RElJRzsuMjU0NDQ1NDQzMz'
+    'MyOEY9MzhFSUpKSkpKSz8zNDQ0NDAtLi4uLi4tMDQ0MzAuLy8vMTQ0NDQ0NDQ0NDQ0NDQz'
+    'LjE1My4uLi4uLi4tMTQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ1NTU1NDQ0NDQ0NDQ0NDQ0NDQ0ND'
+    'Q0NDQ0NDQ0NDQ0NDQ=');
+
+/// 미니맵 아래의 '나가기' 글자(흰 부분만).
+final _leaveLabel = _Mark(
+    12,
+    113,
+    24,
+    13,
+    'AAAAAAAACxUVFxcXFRonCwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+    'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAMABxQAAAAAAAUAAAAAAA04AAABOCY4'
+    'cXtWQE0dYnJvVkMaAAAAAA9CAAAAPhkAACBLOU4AAABBUT8bAAAAAAlBAAABXlQAACRHMn'
+    'kuAAFFRTsXAAAAAA5EAAABNxUABUk2L1MAACZLIUAbAAAAAAdeWFNkWCo3ek0AK1EdYF4b'
+    'BT8aAAAAAAAPEAUOHQoFAQAAByMACQAAABwEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+    'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
+
+/// 비경에서 '나가기' 대신 나오는 남은 시간의 첫 0(흰 부분만).
+final _timerZero = _Mark(
+    6,
+    113,
+    8,
+    13,
+    'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAbTx8AACwAFnBDbCA9ZABNOAA0ZmsSAFcgAB'
+    '9tbAEAQE0AQlxnIQAAaVxoCCRnAAAAFQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=');
+
+/// 단계 목록의 '1단계'(흰 부분만).
+final _stage1 = _Mark(
+    190,
+    123,
+    28,
+    14,
+    'AwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+    'AAAAAAABZBPzUEDUpTVFFVLSlYCgg/REIpDk0iQj0AAAAwgoKCFx2CgnJzd0BKghATeICC'
+    'cxuCQXJqAAAABQxcghoigiwAAQAAQoJkGwcIVoJmgjpvZwAAAAAAT4IZIYIeAAAAAEmCdR'
+    '4AAEuCe4I7a2QAAAAAAFKCGR+CbVlcY25vghkAAABbcBaCPGphAAAAAABSghoOanZta2lR'
+    'XYIbAAAAe4JzgjlrYwAAAAAAUoIaAmVBAAAAAESCGAAAPYJkY4I8bWUAAAAAAFOCGQSCWw'
+    'ACBQIYLgMOXoJgABCCPWxlAAAAAABNghgFgoKBfX5/fHYaFHRLAQATgjxvaAAAAAAADhsC'
+    'BkBUVVJRVFVRFgAAAAAAAh0KLSwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+    'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=');
+
+/// 단계 목록의 '6단계'(흰 부분만).
+final _stage6 = _Mark(
+    190,
+    123,
+    28,
+    14,
+    'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+    'AAAAAAAAAAAAAlDAAALD4/QUIsCUYFACcxMR4AMigiAAAAAABJghwAAIKCcXR6UyCCGQBv'
+    'goKCBnBfUgAAAAAigjwAAACCQwAAAAAYgnAXAAA5glyCVk0AAAACgoJXIgAAgjUAAAAAH4'
+    'KCLQAAJ4J7glNNAAAAXoJzdIJRAIJzRU1RYG6CIQAAADiCAmtZTQAAFYJLAAA9giVVeWxr'
+    'alxSgh8AAABRgmGCVE4AAC2CFQAABYIuOE8AAAAAFYIgAAAOgm9XglVNAAANgmEAAFCCDl'
+    't2AAAAAAAnAAA7gnYAAHRbSwAAAC6CgoKCPQBhgnd2dnZ2ch4AbloCAAB1XFIAAAAAAScw'
+    'CQAAJlNTVlVXV1UTAAAAAAAADwgdAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+    'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=');
+
+/// 왼쪽 목록의 [강화]·[지원]·[엽전] 1-5단계와 6-10단계(흰 부분만).
+final _dungeonRows = [
+  _Mark(
+      23,
+      162,
+      79,
+      14,
+      'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+      'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+      'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+      'AAAFVmVgAPHBoaFwAAPgAAAAAsKwAAAD4AE2llMwAAAAAAAAAAAAAAAAAAAAAAAAAAABYa'
+      'GhwYACUfAAACAAAAACkAPwAAAAAAAAAAAAAAAACCbDYKZ4J9e4I2AIIOAEZEgoJEQgyCJA'
+      'RHgm4AAAAtgoJdAAAAAAAAP4KCgoJ8AD2CgoKCfQpvWQA3goKCMx2BIoIAAAAAAAAAAAAA'
+      'AAAAggwAAAAAAAiCIgCCdUtObIKCcE4LgiEAAEdrAAAAAABgZgAAAAAAAE2CAAAAAABJfg'
+      'AAAAAAaIAdAAABgmhbfR2CAAAAAAAAAAAAAAAAAIIQAAAAAABqgQAAgmoFAHCAgG0AAIJA'
+      'AABLbAAAAAAATGoAAAAAAABSeBEpCgAATnUAAAAAAGeCYgAAAHyCgnsbggAAAAAAAAAAAA'
+      'AAAACCEQAAZoKCaQAAAIIKAGt6AABxVwCCgkQATW0AAAAAAFJrAAAWEg8AVoKCgoJSAEeC'
+      'PzM7TlCCXQAAAACCOSd5HYIAAAAAAAAAAAAAAAAAghEAADFSXUU4KyhSAABkggkJglIAgl'
+      'cAAE1sAAAAAABSawBBgoKCADVgAAArgh0lfoKCgW9BgVQAAAAAgnFwehuCAAAAAAAAAAAA'
+      'AAAAAIIQAAAUf3pmYXOCYAAAAEyCgk0AAIIiAABObQAAAAAAUmwAAAAAAAAgAQAAAIJAAF'
+      'MAAAAAAG9cAAAAVYJXfnscggAAAAAAAAAAAAAAAACCDAAAdIIAAAAANoITAAADdnYFEjaC'
+      'JQAATG0AAAAAAFNtAAAAAAAAb3cAAC6CGAOCAAAAAAAaEQAAWYImACd8HoIAAAAAAAAAAA'
+      'AAAAAAgl4mACGCb1haX4JyAAB8goKCgYBQgiIAMX9sAAAAAABTbwAAAAAAAA6CgnqCUwAI'
+      'gnJiYmFgYUIANoEjAAAngiKCAAAAAAAAAAAAAAAAAG59aQAAADA9PT8fAAAAAAAAAAAAAD'
+      'oAEXyBRwAAAAAAAg8AAAAAAAAAACk4EQAAAD1JRUZMS081AAAAAAAAABcANwAAAAAAAAAA'
+      'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+      'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE53ekMAB2pMAAMJWIIeCAA/VgAA'
+      'AEmCGgAAVk0AAAAAAAYfgkcGAACAAAAAAGckAABDYwAAAAAAWGBVV2M4GnwAAAAAeT4AAB'
+      'SBAAA='),
+  _Mark(
+      23,
+      222,
+      79,
+      14,
+      'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+      'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+      'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+      'AAAENdTQcIEA8OCwAAEAAAAAAaGwAAABMAE1xgNQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD'
+      'EwAAAAADCw0LDgAADAAAAAABAAAOAAkAAAAAAACCgEYWX3R0eYI7CX8YAB8keX0nHgV7Lh'
+      'NZgnQAAAAAAABGdQAAAAAAAABGgoJPAABKgn+CMgAUgoJ+foE4S3sACYGCgkgFgjJ0QwAA'
+      'AAAAgioAAAAAABiCNAmCb0hjdX+CdmsbdC8AAE9wAAAAAAAjgjAAAAAAAAAAASuCXwAtgj'
+      'cAU4IHH4IbAAAAAEiCKAAOFG5yNII0dUMAAAAAAIIiAAAAAABRggQCgncgFXKCgnEdAHk8'
+      'AABQbwAAAAAAf4EoAAAAAAAAAAAAfVkAbWkAAACCQSWCAAAAAABFgnUAAABMgn2CMXVEAA'
+      'AAAACCHwAATmZ7diAABoIfAFl9JCF4VwB8gjYATm8AAAAAXIJ+goIdABEVFQAAAH9YAIJK'
+      'AAAAZFcogjoaHSI8a4EJAAAAWF0TgjJ1QgAAAAAAgiMAADFZYkAhFyVeBgBjeRAPdGAAfm'
+      'kTAEtvAAAAHYJFAABzgk55fn8nAACBWQCCSAAAAF5bHH2Cgnx5Zmp4AAAAAHR3SYIubz8A'
+      'AAAAAIIlAAAEaHZwcHJ9WgAABGCCgmYBAIIpAABMcwAAAEOCAAAAJ4IgAAAAAAAAgFwAcl'
+      '4AAAB2TABSKwAAAABHgAAAABqCdnyCMnE+AAAAAACCIAAAYoIdAAAAO4IhAAAPdXkaEySC'
+      'LQAATnIAAAAugikAAFSCAgAAAAAAAIJgAEOCEwApgh4AgjMAAAAADy0AACeCXgADgjdyPA'
+      'AAAAAAglMSADOCb0xHVXh4AgNud4KCgoFagjMAI3JwAAAAAFyCb3WCPAAAAAAAAACCZAAA'
+      'ZIJzglEAAIJ9UlJSUlZGAAeCXQAAAII2ekEAAAAAAGuCawIAEkJWY143AAAAEhcbHBcAAF'
+      'kRIYGCVAAAAAAAIkdAEwAAAAAAAAAAJRkAAAAoOBYAAABXa2prbW51YQAAAAAAAAAnBkMe'
+      'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+      'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD1hWy0AB1BAAAoTTHkoEAA0SQAA'
+      'ADZwGAAAQkAAAAAAAAQccjsFAABcCAAAAFEiAAA2SwAAAAAAQ05ISlUvEVwAAAAAXjMAAA'
+      'tjAAA='),
+  _Mark(
+      23,
+      282,
+      79,
+      14,
+      'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+      'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+      'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+      'AAACAsJgAAAAAAAAAABgAAAAALDQAAAAcAADEtCwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+      'AAAAAAAAAAAAAAAAAAAADwAAAAAAAAAAAAAAAACCgmIOXYJ6enhuD30lAAh2fHl9GwCBRh'
+      'x1gm0AAAAngIJGAAAAAAAALIF4eH1wAC+CgIGCeQtqUwAxgXyCJBt3IIIAAAAAAAAAAAAA'
+      'AAAAgh0AABgeZoIjFgCCJgBgggAAZHsAf0oAAFRwAAAAACF4awAAAAAAAE6CKBUdHgBJgi'
+      'MVFxEAa28AAyItglc/fiCCAQAAAAAAAAAAAAAAAIIQAAAAAE5kAAAAgioAJoJVSn89AH5J'
+      'AABPbgAAAAAATGkAAAAAAABUdAAAAAAATHcAAAAAAGWCbgAAAH6Cgn4fggEAAAAAAAAAAA'
+      'AAAACCEgAAAABzWwAAAIImAAZQdXlhKCGCSAAAT2sAAAAAAFBtAAAAAAAAVIKCgoIkAEiC'
+      'BwAAFSV7bQAAAACCUT99I4IBAAAAAAAAAAAAAAAAghIAAAAAgoIAAACCIgB/eoKCgYJdf0'
+      'kAAFBsAAAAAABRawA7goKCAEeCKQNYggg0goKCgoJkgk8AAAAAglJNeiGCAQAAAAAAAAAA'
+      'AAAAAIITAAAAL4J9cwAAgikAGjWBaUV5Z4JIAABPawAAAAAAUGwAABURDwASBwAAAIJBAF'
+      'cdBAcAAHVcAAAAOYKAgnkeggAAAAAAAAAAAAAAAACCDgAAGYJJAIJiAIIrACl7OxcCNTpz'
+      'MQAATGwAAAAAAFJsAAAAAAAAaE8AAAaCKQGCAAAAAAAxJwAAJYJMADd7IYIAAAAAAAAAAA'
+      'AAAAAAgjgAAYJhAAANfyaCKwA5gj8tKSksTyUAAGZrAAAAAABXcgAAAAAAADOCZkqCfgAJ'
+      'glAxNTU0OCMAOYJQAAAogiOCAAAAAAAAAAAAAAAAAIKCfAsAAAAAAAAAYRAAIHp2dHJ3eH'
+      'c2KoKCXgAAAAAAIzMAAAAAAAAAFGRxRQAAAG59e3p6en5dAAACAAAAB0cRZgAAAAAAAAAA'
+      'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+      'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADiksNDUSAFEIAAUwKSUrJwBKFQAA'
+      'ACk1EgAAKEQAAAAAACstLy4WAD0zAAAAOmJpZ1kxAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+      'AAAAA='),
+  _Mark(
+      23,
+      343,
+      79,
+      14,
+      'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+      'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFiEbAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+      'JSEGAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+      'AAAIKCaQlTd25vd2oKdiIAAGd/gHMLAHI3HoKCZQAAAAAAACNqAAAAAAAAAD53czMAAB57'
+      'gmgCAAZ9e3l5gC00cQAAdnZ5KwB8Jmc0AAAAAACCKQAALEB2gkQzAIIqAF2CAABkdQCCSw'
+      'AAXG4AAAAAAAGCTQAAAAAAAAAgWIJdABSCVBd3ggAYgjwaHiEARIIAAEJCgmATgi15PQAA'
+      'AAAAgg8AAAAATGgAAACCKAA2gjszfFMAf0wAAExuAAAAAABwgAAAAAAAAAAAAACCWQBddg'
+      'AAAIIsF4IAAAAAAD2CggAAAE6CgoIoczgAAAAAAIITAAAAAG5eAAAAgiYAAEeBgF8RE4JJ'
+      'AABPbQAAAABFgoKCWAAAAAAAAAAAglcAgkYAAABwSxmCCwAAAAZfgiQAAABXbzKCKnQ6AA'
+      'AAAACCFAAAAACCggAAAIIhAHh3gX94gV58RgAAT2wAAAAFgmYRJ4JtQH5/gCEAAIJVAIJC'
+      'AAAAXVAUgoKCgoJ/cncAAAAAbVoYgip0OgAAAAAAghYAAAAkgoJnAACCKQAfNIJwTHtggk'
+      'cAAE9uAAAAP4IAAAAsgisPFxgAAACCVgB8SgAAAHZMAFo9ERMLAFCCAAAAAYKCgoIpdzoA'
+      'AAAAAIIQAAACglcIgkwAgi0AI25HHA1MT4I9AABMbgAAADmCAAAAOIIAAAAAAAAAglcAU4'
+      'AAAAiCJACCJwAAAAAeTgAAAHB7ByCCLHc6AAAAAACCKAAAgnYAACSCMIIuAD2CIwQJCA1F'
+      'HwAAXG4AAAAAgoE8SYJZAAAAAAAAAIJgAACCd0eCdQAAgmAWGhweICAACoKCAgAAgjF6PA'
+      'AAAAAAgoJ4FA4AAAAAAAB3HgArgoKCgoKCgkYsgoJlAAAAAABXfXk+AAAAAAAAAABVNAAA'
+      'AF1wTwAAAIKCgoKCgoKCAAAiAAAAAF8WZzIAAAAAAAAIAgAAAAAAAAAAAAAAAAAAAAAAAA'
+      'AAAAQJAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+      'AAAAAAAJJyYvMhAAMQAAABgaGRoSACUAAAAAETAAAAATKAAAAAAAFhwfIAUAJxwAAAApR0'
+      'lJRSAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAe4JiX4JrAII0AD6CgoKCfyeAQAAA'
+      'X4J8gjoATHgAAAAAMIKCgoJ1AHNbAAB0fExDRlCCZgAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+      'AAAAA='),
+  _Mark(
+      23,
+      403,
+      79,
+      14,
+      'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+      'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+      'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+      'AAAIKCdwACXHRlHwASdRAASF5ZV2BVAFRAJoKCWgAAABZeVSYAAAAAAAAUVFRWWU0AFF9f'
+      'X2BbAVpHAB1fWFINDVgSdwAAAAAAAAAAAAAAAACCMAAAgmgnUYJqeoIdADZDdoJJUAt2WA'
+      'AAXmoAAAARVoJpAAAAAAAAS4JVSlBHAEOCSkNGQQBwYgAZUFWCQSR9HYIAAAAAAAAAAAAA'
+      'AAAAgg4AFYIAAACCYCmCIQAAAGh7ACaCgk4AAEtsAAAAAABOagAAAAAAAFJ4AAAAAABNeA'
+      'AAAAAAZYJcAAAAfYKCeRuCAAAAAAAAAAAAAAAAAIIVAACCaR1QgnGCgiAAACCCgmowL4JQ'
+      'AABQbQAAAAAATWcAAAAAAABVgl94WwAATHoAAAAAAHOALQAAAIJtYnoeggAAAAAAAAAAAA'
+      'AAAACCFQAAHXt/cRsAA3UQAFCCSgB3ggBrVQAAUG0AAAAAAE5oACNnYF0AU4JaP4KCAD6C'
+      'cG93gnOCUQAAAACCOC17IIIAAAAAAAAAAAAAAAAAghYAACBrFgAAAAByDwBkUgAAAC4Ad1'
+      'kAAFBtAAAAAABOaAAUTUdGABYiAAAAgjYMYUc8OyYCe10AAAAYgoKCeBuCAAAAAAAAAAAA'
+      'AAAAAIITAAA3gm5rcHF3giAAKXgAAAAAAFc+AABNbQAAAAAATmkAAAAAAABMJwAAAII2AH'
+      'UAAAAAAFBCAAAAgGsJT3gbggAAAAAAAAAAAAAAAACCHgAAOoI3KCooO4IiADeCGgAAAAAa'
+      'BgAATm4AAAAAAFJtAAAAAAAAUYIuDmqCAAKCIgAAAAAYCgAognkAACN8HoIAAAAAAAAAAA'
+      'AAAAAAgoJoACyCgoKCgoKCHgAugoKCgoKCgksidoJrAAAAAABAVQAAAAAAAABIgoJ1DwAE'
+      'goKCgoKCgmgAEjQAAAAYZhmCAAAAAAAAAAAAAAAAAC42KwAAAAAAAAAAAAAAAAAAAAAAAA'
+      'AAADc0EAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+      'AAAAAAAAABIAAAAFAg8AAAAAAAAAAAAAAA8NAAAaGx0eIiQmBQAAAAAAAQAAAwIAABsAAA'
+      'MAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKYKCbjl7WkpmAAAAACeCgH6CYwBr'
+      'ZgAKa2d0goJmaDkAAAAAKoKCgoKCOUuAAAB6goKCgoCCbwAAAAAAAAAAAAAAAAAAAAAAAA'
+      'AAAAA='),
+  _Mark(
+      23,
+      463,
+      79,
+      14,
+      'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+      'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+      'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+      'AAAIKCeAAATGlaCwAHXAkAQ1tRTllSAEIuJ4KCVAAAAAAAAAA/AAAAAAAAAB5HQxUAAABM'
+      'aD8AAABVW1lYXxwkUwAATkpJDwBVEEcdAAAAAACCSAAAeHU2YoBhgoIfAD1Vf4JYUAB2WQ'
+      'AMcGwAAAAAAAB/bQAAAAAAAAA7f4JbAACCfU+CYwAYgmVRVVkRRYIAAHBwglUAgjB8PAAA'
+      'AAAAgg0AF4IEAACCZCyCJAAAAF52AB54gk8AAEpsAAAAAABVggAAAAAAAAAAAACCVwBLgg'
+      'AAFoIcF4IAAAAAAD2CZwAAAFSCc4ImdToAAAAAAIITAACCVwI1gnaAgiIAAAGCglImPYJQ'
+      'AABObQAAAAAjgoJhGgAAAAAAAAAAglYAe08AAAB6RReCAAAAAABMglcAAABPgmqCJ3U6AA'
+      'AAAACCEgAAHYKCgDMGMIIZADqCYyKCdQBuVQAAUG0AAAAAgoJEX4JHHlhYWgsAAIJTAIJB'
+      'AAAAXU0XgmxgY2ltc3cAAAAAY04AgilzOgAAAAAAghIAABRpCQAAAABzEgByWAAAAEgCdl'
+      'wAAE9rAAAANYIGAABDgj1FTEsJAACCVQCCRgAAAG9QAGNYQEA8IFmCAAAAAIKCeYIjbzkA'
+      'AAAAAIIRAAA3gmJeZ2hvgh8AMWsAAAAAAGZLAABPbQAAAEGCAAAAJIIAAAAAAAAAglUAZW'
+      '0AAACCMgBwIgAAAAA0cAAAAEmCM0OCJ3E5AAAAAACCDwAAN4I5LS4qOoIjADiCBQAAAAAO'
+      'AAAAUWwAAAAIglsDEoJ7AAAAAAAAAIJbABiCTAtmggAAgkcAAAAAAQoAAHqCJAAAgit0Og'
+      'AAAAAAgoBdADKCeXRzcnqCIQA1goKCgoKCgkojaoJpAAAAAByCgoJxAAAAAAAAAAB+UwAA'
+      'LYKCfxIAAIKCgoKCgoJ2AAJiDwAAAIIpdjwAAAAAADE/NAAAISIkISgoIwAAAB8hICInIC'
+      'EKBjk6EgAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAdJSYoJykpIQAAAAAAAAAAAAkA'
+      'AAAAAAAAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAGBggMDxMXAAAAAAAAAAAAAAAAAAIAAA'
+      'AAAAAAAgQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGIKCWhNoWkZhAAAAACmCgIKCUwBm'
+      'YQAQdG9ygoFpdT0AAAAAJoKCgYKCOkt9AACAgoKCgoKCbQAAAAAAAAAAAAAAAAAAAAAAAA'
+      'AAAAA='),
+].map((mark) => mark.soft).toList();
+
+/// 프리셋 창 제목.
+final _presets = _Mark(
+    704,
+    316,
+    30,
+    14,
+    'KCgnJycoKCgoKCgoKSkpKSgoKCgoKCgoKCgoKCgoKSgmJSYmJycnJikqKiknKCYiJicnJS'
+    'QnJiYkJScnKCkmISEhIB8fIyomIyMhIis4LycoLC4qLy8yLSUmJiRfp6Sopp6ecDGAra6t'
+    'h0a0Zh4xl2Espo2qXx4mJB9ix/fItebWgix/q6jO2lPVdhc9256M7Z7TcR0nJiYeVN9ZMc'
+    '18JCokIhh61lPWdhFk+sev7pfKbhwmJyYybu9yTuGSNy+JsbLd3mLVdEfN2MWl4JzLcRwl'
+    'Jh505fbi3vHsqDXJ2pqXcU3SbXarNVay1Y3PcBwmKCY7XlpcXlldSS7GqyQcIFnadyEcHE'
+    'jUv1+XUyMpJDaIoJ2ampubk0/C3qaqs8TqdR9qp9/S0cugUycoIzSTsq6urq+ysVZ7n5ym'
+    'nHi8aC61xJNFRYq5cCEmJiQjJCUiIiMlKSciJCMgICM9MSc7LSEhIR8xMyUmJiQiIyQiIi'
+    'MjIyQjIyMiJCQgIyUfICQlJSUjISYmJiUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSYmJSUm');

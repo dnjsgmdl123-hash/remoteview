@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/desktop/widgets/multi_view.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
+import 'package:flutter_hbb/models/game_schedule.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 
@@ -70,7 +71,9 @@ void main() {
             body: RepaintBoundary(
                 key: boundary,
                 child: MultiViewHost(
-                    controller: controller, labelGetter: (id) => id.obs)))));
+                    controller: controller,
+                    schedule: GameSchedule(() => '', (_) async {}),
+                    labelGetter: (id) => id.obs)))));
 
     // 한 대면 나누지 않고 바로 크게 보여 주며 편의기능을 쓸 수 있다.
     expect(find.text('모두 다시 연결'), findsNothing);
@@ -121,6 +124,12 @@ void main() {
     expect(multiViewEnabled.value, isFalse);
     expect(controller.state.value.selected, 1);
     expect(multiViewActive, isTrue);
+    // 스케줄 창을 연 채로 편의기능을 누르면 그 창으로 바뀐다.
+    await tester.tap(find.text('스케줄 모드'));
+    // 막대의 더블클릭인지 기다리는 시간
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(find.text('스케줄 켜기'), findsOneWidget);
     // 크게 본 채로 편의기능 창을 열고 닫는다.
     await tester.tap(find.text('편의기능'));
     // 막대의 더블클릭인지 기다리는 시간

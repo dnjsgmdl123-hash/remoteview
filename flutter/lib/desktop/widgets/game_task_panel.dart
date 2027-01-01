@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_hbb/desktop/widgets/game_dungeon_picker.dart';
 import 'package:flutter_hbb/desktop/widgets/send_button.dart';
 import 'package:flutter_hbb/models/game_tasks.dart';
 import 'package:get/get.dart';
@@ -18,16 +19,69 @@ class GameTaskButton extends StatelessWidget {
       : super(key: key);
 
   @override
+  Widget build(BuildContext context) => _BarToggle(
+      icon: Icons.checklist,
+      label: running ? '편의기능 진행 중' : '편의기능',
+      tooltip: '할 일을 골라 PC마다 차례로 실행합니다',
+      active: running,
+      open: open,
+      onTap: onTap);
+}
+
+/// 편의기능 왼쪽의 스케줄 모드 버튼. 켜져 있으면 색이 찬다.
+class GameScheduleButton extends StatelessWidget {
+  final bool enabled;
+  final bool open;
+  final bool narrow;
+  final VoidCallback onTap;
+  const GameScheduleButton(
+      {Key? key,
+      required this.enabled,
+      required this.open,
+      required this.onTap,
+      this.narrow = false})
+      : super(key: key);
+
+  @override
+  Widget build(BuildContext context) => _BarToggle(
+      icon: Icons.schedule,
+      label: narrow
+          ? null
+          : enabled
+              ? '스케줄 켜짐'
+              : '스케줄 모드',
+      tooltip: '기능마다 매일 실행할 시각을 정합니다',
+      active: enabled,
+      open: open,
+      onTap: onTap);
+}
+
+class _BarToggle extends StatelessWidget {
+  final IconData icon;
+  final String? label;
+  final String tooltip;
+  final bool active;
+  final bool open;
+  final VoidCallback onTap;
+  const _BarToggle(
+      {required this.icon,
+      required this.label,
+      required this.tooltip,
+      required this.active,
+      required this.open,
+      required this.onTap});
+
+  @override
   Widget build(BuildContext context) {
-    final color = running
+    final color = active
         ? Colors.white
         : open
             ? _kDeep
             : Colors.black87;
     return Tooltip(
-      message: '할 일을 골라 PC마다 차례로 실행합니다',
+      message: tooltip,
       child: Material(
-        color: running
+        color: active
             ? kSoftPrimary
             : open
                 ? const Color(0x24FF5569)
@@ -39,10 +93,11 @@ class GameTaskButton extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(Icons.checklist, size: 15, color: color),
-              const SizedBox(width: 5),
-              Text(running ? '편의기능 진행 중' : '편의기능',
-                  style: TextStyle(color: color, fontSize: 12)),
+              Icon(icon, size: 15, color: color),
+              if (label case final label?) ...[
+                const SizedBox(width: 5),
+                Text(label, style: TextStyle(color: color, fontSize: 12)),
+              ],
             ]),
           ),
         ),
@@ -116,7 +171,7 @@ class _GameTaskPanelState extends State<GameTaskPanel> {
       color: kSoftNeutral1,
       borderRadius: BorderRadius.circular(14),
       child: SizedBox(
-        width: 330,
+        width: 350,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
           child: Obx(() {
@@ -142,15 +197,30 @@ class _GameTaskPanelState extends State<GameTaskPanel> {
                       onPressed: widget.onClose,
                       icon: const Icon(Icons.close)),
                 ]),
-                for (final task in GameTask.values)
-                  _check(
-                      '${task.label} 기능',
-                      task.description,
-                      _picked.contains(task),
-                      running
-                          ? null
-                          : (on) => setState(() =>
-                              on ? _picked.add(task) : _picked.remove(task))),
+                // 창이 낮으면 이 목록이 안에서 움직인다.
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                      maxHeight: (MediaQuery.of(context).size.height - 440)
+                          .clamp(120.0, 600.0)),
+                  child: SingleChildScrollView(
+                    child: Column(children: [
+                      for (final task in GameTask.values) ...[
+                        _check(
+                            '${task.label} 기능',
+                            task.description,
+                            _picked.contains(task),
+                            running
+                                ? null
+                                : (on) => setState(() => on
+                                    ? _picked.add(task)
+                                    : _picked.remove(task))),
+                        if (task == GameTask.dungeon)
+                          GameDungeonPicker(
+                              setting: widget.tasks.dungeon, enabled: !running),
+                      ],
+                    ]),
+                  ),
+                ),
                 const Divider(height: 18),
                 const Text('실행할 PC',
                     style: TextStyle(color: Colors.black54, fontSize: 12)),
@@ -279,7 +349,7 @@ class _GameTaskLogViewState extends State<GameTaskLogView> {
   Widget build(BuildContext context) {
     // 창이 낮으면 기록 칸을 줄여 화면 밖으로 나가지 않게 한다.
     final height =
-        (MediaQuery.of(context).size.height - 530).clamp(70.0, 160.0);
+        (MediaQuery.of(context).size.height - 705).clamp(70.0, 160.0);
     return Obx(() {
       final logs = widget.tasks.logs.toList();
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

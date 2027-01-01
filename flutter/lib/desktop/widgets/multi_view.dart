@@ -7,9 +7,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common/shared_state.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/remote_page.dart';
+import 'package:flutter_hbb/desktop/widgets/game_schedule_panel.dart';
 import 'package:flutter_hbb/desktop/widgets/game_task_panel.dart';
 import 'package:flutter_hbb/desktop/widgets/send_button.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
+import 'package:flutter_hbb/models/game_schedule.dart';
 import 'package:flutter_hbb/models/game_tasks.dart';
 import 'package:flutter_hbb/models/input_model.dart';
 import 'package:flutter_hbb/models/model.dart';
@@ -149,10 +151,14 @@ class MultiViewHost extends StatefulWidget {
   final DesktopTabController controller;
   final RxString Function(String id) labelGetter;
 
+  /// 시험에서만 바꾼다.
+  final GameSchedule? schedule;
+
   const MultiViewHost(
       {Key? key,
       required this.controller,
-      this.labelGetter = DesktopTab.tablabelGetter})
+      this.labelGetter = DesktopTab.tablabelGetter,
+      this.schedule})
       : super(key: key);
 
   @override
@@ -164,6 +170,9 @@ class _MultiViewHostState extends State<MultiViewHost> {
   final RxInt _connected = 0.obs;
   final _doubleClick = DoubleClickDetector();
   final RxBool _taskPanel = false.obs;
+  final RxBool _schedulePanel = false.obs;
+  late final _schedule = widget.schedule ?? gameSchedule;
+  int _ticks = 0;
 
   /// 함께 움직이는 포인터의 위치. 화면 크기에 대한 비율이다.
   final Rxn<Offset> _pointer = Rxn<Offset>();
@@ -234,12 +243,12 @@ class _MultiViewHostState extends State<MultiViewHost> {
   }
 
   /// 멀티뷰에서는 연결된 모든 PC, 크게 볼 때는 보고 있는 PC 만.
-  List<GameTarget> _taskTargets() {
+  List<GameTarget> _taskTargets({bool all = false}) {
     final state = widget.controller.state.value;
     final split = multiViewSplit(state.tabs.length);
     return [
       for (var i = 0; i < state.tabs.length; i++)
-        if (split || i == state.selected)
+        if (all || split || i == state.selected)
           if (_readyFfi(state.tabs[i]) case final ffi?)
             GameTarget(
                 state.tabs[i].key,
@@ -253,14 +262,34 @@ class _MultiViewHostState extends State<MultiViewHost> {
           tasks: gameTasks,
           targets: _taskTargets,
           onClose: () => _taskPanel.value = false)
-      : const SizedBox());
+      : _schedulePanel.value
+          ? GameSchedulePanel(
+              schedule: _schedule,
+              tasks: gameTasks,
+              onClose: () => _schedulePanel.value = false)
+          : const SizedBox());
+
+  /// 두 창은 같은 자리에 뜨므로 하나만 연다.
+  void _togglePanel(RxBool panel, RxBool other) {
+    // 창을 그리는 도중에는 값을 바꿀 수 없어 열기 전에 읽는다.
+    _schedule.refresh();
+    if (widget.schedule == null) gameTasks.dungeon.refresh();
+    other.value = false;
+    panel.value = !panel.value;
+  }
+
+  Widget _scheduleButton({bool narrow = false}) => Obx(() => GameScheduleButton(
+      enabled: _schedule.enabled.value,
+      open: _schedulePanel.value,
+      narrow: narrow,
+      onTap: () => _togglePanel(_schedulePanel, _taskPanel)));
 
   Widget _taskButton() => Obx(() {
         final running = gameTasks.running.value;
         return GameTaskButton(
             running: running,
             open: _taskPanel.value,
-            onTap: () => _taskPanel.value = !_taskPanel.value);
+            onTap: () => _togglePanel(_taskPanel, _schedulePanel));
       });
 
   void _toggleSync() {
@@ -309,6 +338,10 @@ class _MultiViewHostState extends State<MultiViewHost> {
       bind.sessionSetCustomFps(sessionId: ffi.sessionId, fps: fps);
     }
     _connected.value = connected;
+    // 스케줄은 크게 보는 중이어도 연결된 모든 PC 에서 한다. 5초마다면 넉넉하다.
+    if (_ticks++ % 10 == 0) {
+      _schedule.tick(gameTasks, DateTime.now(), () => _taskTargets(all: true));
+    }
   }
 
   void _reconnectAll() {
@@ -382,6 +415,8 @@ class _MultiViewHostState extends State<MultiViewHost> {
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(color: Colors.black54, fontSize: 12))),
           ),
+          _scheduleButton(),
+          const SizedBox(width: 6),
           _taskButton(),
           if (!several) ...[
             _barButton(Icons.refresh, '다시 연결', '이 PC를 다시 연결합니다', _reconnectAll),
@@ -435,7 +470,8 @@ class _MultiViewHostState extends State<MultiViewHost> {
     final pages = (count / page).ceil();
     final current = selected.clamp(0, count - 1) ~/ page;
     // 창이 좁으면 버튼이 넘치지 않게 아이콘만 남긴다.
-    final narrow = MediaQuery.of(context).size.width < 860;
+    final width = MediaQuery.of(context).size.width;
+    final narrow = width < 860;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12),
       decoration: const BoxDecoration(
@@ -467,6 +503,8 @@ class _MultiViewHostState extends State<MultiViewHost> {
               () => widget.controller.jumpTo((current + 1) % pages * page)),
           const SizedBox(width: 8),
         ],
+        _scheduleButton(narrow: width < 960),
+        const SizedBox(width: 6),
         _taskButton(),
         const SizedBox(width: 6),
         _syncButton(),
